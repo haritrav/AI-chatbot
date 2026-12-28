@@ -11,11 +11,6 @@ from app.routes import admin, auth, chat, contact, documents, tickets, users
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    settings = get_settings()
-    # Validate critical database & JWT config at startup in non-test environments
-    if settings.APP_ENV != "test":
-        settings.require_database_url()
-        settings.require_jwt_secret()
     yield
 
 
@@ -46,7 +41,26 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health", tags=["Health"])
     def health_check():
-        return {"status": "ok", "service": "SupportIQ API"}
+        cfg = get_settings()
+        llm_ok = (
+            bool(cfg.OPENAI_API_KEY.strip())
+            if cfg.LLM_PROVIDER == "openai"
+            else bool(cfg.ANTHROPIC_API_KEY.strip())
+        )
+        smtp_ok = all(
+            bool(v.strip())
+            for v in (cfg.SMTP_HOST, cfg.SMTP_USERNAME, cfg.SMTP_PASSWORD, cfg.EMAIL_FROM)
+        )
+        return {
+            "status": "ok",
+            "service": "SupportIQ API",
+            "configured": {
+                "database": bool(cfg.DATABASE_URL.strip()),
+                "jwt": len(cfg.JWT_SECRET_KEY.strip()) >= 32,
+                "smtp": smtp_ok,
+                "llm": llm_ok,
+            },
+        }
 
     app.include_router(auth.router)
     app.include_router(chat.router)

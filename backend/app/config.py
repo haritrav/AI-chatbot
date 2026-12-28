@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables with strict validation."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import List
 
@@ -13,6 +14,9 @@ class ConfigurationError(RuntimeError):
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+IS_VERCEL = bool(os.getenv("VERCEL"))
+DEFAULT_CHROMA_DIR = "/tmp/chroma_db" if IS_VERCEL else str(BASE_DIR / "chroma_db")
+DEFAULT_UPLOAD_DIR = "/tmp/uploads" if IS_VERCEL else str(BASE_DIR / "storage" / "uploads")
 
 
 class Settings(BaseSettings):
@@ -53,13 +57,13 @@ class Settings(BaseSettings):
     LLM_MAX_TOKENS: int = 800
 
     # RAG & Storage
-    CHROMA_PERSIST_DIRECTORY: str = str(BASE_DIR / "chroma_db")
+    CHROMA_PERSIST_DIRECTORY: str = DEFAULT_CHROMA_DIR
     CHROMA_COLLECTION_NAME: str = "supportiq_knowledge_base"
     RAG_TOP_K: int = 4
     RAG_MIN_RELEVANCE_SCORE: float = 0.35
     CHUNK_SIZE: int = 700
     CHUNK_OVERLAP: int = 120
-    UPLOAD_STORAGE_DIRECTORY: str = str(BASE_DIR / "storage" / "uploads")
+    UPLOAD_STORAGE_DIRECTORY: str = DEFAULT_UPLOAD_DIR
     MAX_UPLOAD_SIZE_MB: int = 10
 
     # SMTP Email
