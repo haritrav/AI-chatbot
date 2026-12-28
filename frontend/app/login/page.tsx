@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Eye, EyeOff, Loader2, Mail } from "lucide-react";
@@ -9,8 +9,14 @@ import { useAuth } from "@/hooks/useAuth";
 import { ApiError, apiRequest } from "@/services/api";
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { user, loading: authLoading, login } = useAuth();
   const router = useRouter();
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      router.replace(user.role === "admin" ? "/admin/dashboard" : "/dashboard");
+    }
+  }, [authLoading, user, router]);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

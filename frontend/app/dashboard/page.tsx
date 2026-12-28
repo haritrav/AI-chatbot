@@ -25,7 +25,7 @@ export default function CustomerDashboardPage() {
   useEffect(() => {
     (async () => {
       try {
-        const data = await apiRequest<CustomerOverview>("/api/dashboard/overview");
+        const data = await apiRequest<CustomerOverview>("/api/dashboard");
         setOverview(data);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load dashboard.");
@@ -117,6 +117,100 @@ export default function CustomerDashboardPage() {
                   <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                 </div>
               </Link>
+            </div>
+
+            {/* Recent Conversations & Recent Support Activity */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-navy-900">Recent Conversations</h3>
+                  <Link
+                    href="/conversations"
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    View All
+                  </Link>
+                </div>
+                {overview.recent_conversations.length === 0 ? (
+                  <p className="mt-4 text-sm text-slate-500">No conversations started yet.</p>
+                ) : (
+                  <div className="mt-4 space-y-2.5">
+                    {overview.recent_conversations.map((conv) => (
+                      <Link
+                        key={conv.id}
+                        href={`/conversations/${conv.id}`}
+                        className="block rounded-xl border border-slate-200 p-3.5 transition hover:border-blue-300 hover:bg-slate-50"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="truncate text-sm font-semibold text-navy-900">
+                            {conv.title}
+                          </p>
+                          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold capitalize text-slate-700">
+                            {conv.status}
+                          </span>
+                        </div>
+                        {conv.last_message_preview && (
+                          <p className="mt-1 truncate text-xs text-slate-600">
+                            {conv.last_message_preview}
+                          </p>
+                        )}
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          {conv.message_count} messages •{" "}
+                          {new Date(conv.updated_at).toLocaleString()}
+                        </p>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-navy-900">Recent Support Activity</h3>
+                  <Link
+                    href="/tickets"
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    Manage Tickets
+                  </Link>
+                </div>
+                {overview.recent_support_activity.length === 0 ? (
+                  <p className="mt-4 text-sm text-slate-500">
+                    No human support tickets submitted yet.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-2.5">
+                    {overview.recent_support_activity.map((ticket) => (
+                      <Link
+                        key={ticket.id}
+                        href="/tickets"
+                        className="block rounded-xl border border-slate-200 p-3.5 transition hover:border-blue-300 hover:bg-slate-50"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-navy-800">
+                            {ticket.ticket_number}
+                          </span>
+                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold capitalize text-blue-800">
+                            {ticket.status.replaceAll("_", " ")}
+                          </span>
+                        </div>
+                        <p className="mt-1 truncate text-sm font-semibold text-slate-800">
+                          {ticket.issue}
+                        </p>
+                        {ticket.latest_note && (
+                          <p className="mt-1 truncate text-xs text-slate-600">
+                            Latest update: {ticket.latest_note}
+                          </p>
+                        )}
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Priority: {ticket.priority} • Updated{" "}
+                          {new Date(ticket.updated_at).toLocaleString()}
+                        </p>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Recently Answered Questions */}

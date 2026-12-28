@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
+  BarChart3,
   CheckCircle2,
   Clock,
   FileText,
@@ -37,11 +39,15 @@ export default function AdminDashboardPage() {
 
   const cards = stats
     ? [
-        { label: "Total Customers", value: stats.total_customers, icon: Users },
+        {
+          label: "Registered Users",
+          value: `${stats.total_users} (${stats.total_customers} customers)`,
+          icon: Users,
+        },
         { label: "Total Conversations", value: stats.total_conversations, icon: MessageSquare },
         {
-          label: "Knowledge Base Docs",
-          value: `${stats.indexed_documents} / ${stats.total_documents}`,
+          label: "Uploaded Documents",
+          value: `${stats.indexed_documents} / ${stats.total_documents} indexed`,
           icon: FileText,
         },
         { label: "Total Support Tickets", value: stats.total_tickets, icon: LifeBuoy },
@@ -87,6 +93,42 @@ export default function AdminDashboardPage() {
                   </div>
                 );
               })}
+            </div>
+
+            {/* AI Performance Analytics Summary */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="h-5 w-5 text-blue-600" />
+                  <h2 className="text-lg font-bold text-navy-900">AI Performance Analytics</h2>
+                </div>
+                <Link
+                  href="/admin/analytics"
+                  className="text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  Open Detailed Analytics
+                </Link>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <div className="rounded-xl bg-slate-50 p-4">
+                  <p className="text-xs font-semibold text-slate-500">Total AI Responses</p>
+                  <p className="mt-1 text-2xl font-bold text-navy-900">{stats.total_ai_responses}</p>
+                </div>
+                <div className="rounded-xl bg-emerald-50 p-4">
+                  <p className="text-xs font-semibold text-emerald-700">Successful Answer Rate</p>
+                  <p className="mt-1 text-2xl font-bold text-emerald-800">
+                    {stats.successful_answer_rate}%
+                  </p>
+                </div>
+                <div className="rounded-xl bg-blue-50 p-4">
+                  <p className="text-xs font-semibold text-blue-700">Handoff Rate</p>
+                  <p className="mt-1 text-2xl font-bold text-blue-800">{stats.handoff_rate}%</p>
+                </div>
+                <div className="rounded-xl bg-amber-50 p-4">
+                  <p className="text-xs font-semibold text-amber-700">Guardrail Refusal Rate</p>
+                  <p className="mt-1 text-2xl font-bold text-amber-800">{stats.refusal_rate}%</p>
+                </div>
+              </div>
             </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">

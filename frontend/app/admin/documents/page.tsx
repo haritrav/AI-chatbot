@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardShell } from "@/components/DashboardShell";
-import { ApiError, apiRequest } from "@/services/api";
+import { ApiError, apiRequest, uploadWithProgress } from "@/services/api";
 import type { KnowledgeDocument } from "@/types";
 
 const ALLOWED_EXTS = [".pdf", ".txt", ".docx"];
@@ -84,9 +84,9 @@ export default function AdminDocumentsPage() {
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedFile) return;
+    if (!selectedFile || uploading) return;
     setUploading(true);
-    setUploadProgress(30);
+    setUploadProgress(5);
     setBanner(null);
 
     const form = new FormData();
@@ -95,19 +95,25 @@ export default function AdminDocumentsPage() {
     if (sourceUrl.trim()) form.append("source_url", sourceUrl.trim());
 
     try {
-      setUploadProgress(65);
-      const uploaded = await apiRequest<KnowledgeDocument>("/api/documents/upload", {
+      const uploaded = await uploadWithProgress<KnowledgeDocument>("/api/documents/upload", form, {
         method: "POST",
-        body: form,
+        onProgress: (pct) => setUploadProgress(pct),
       });
-      setUploadProgress(100);
-      setBanner({
-        type: "success",
-        text: `Uploaded '${uploaded.title}' (${uploaded.chunk_count} chunks indexed).`,
-      });
+      if (uploaded.processing_status === "indexed") {
+        setBanner({
+          type: "success",
+          text: `Uploaded and indexed '${uploaded.title}' (${uploaded.chunk_count} chunks in ChromaDB).`,
+        });
+      } else {
+        setBanner({
+          type: "error",
+          text: `Document '${uploaded.title}' uploaded with status '${uploaded.processing_status}': ${uploaded.error_message || "Indexing did not complete."}`,
+        });
+      }
       setSelectedFile(null);
       setDocTitle("");
       setSourceUrl("");
+      if (fileInputRef.current) fileInputRef.current.value = "";
       await loadDocuments(search);
     } catch (err) {
       setBanner({
@@ -159,15 +165,27 @@ export default function AdminDocumentsPage() {
     if (!file || !replaceTargetId) return;
     const form = new FormData();
     form.append("file", file);
+    setUploadProgress(5);
     try {
-      const updated = await apiRequest<KnowledgeDocument>(
+      const updated = await uploadWithProgress<KnowledgeDocument>(
         `/api/documents/${replaceTargetId}/replace`,
-        { method: "PUT", body: form }
+        form,
+        {
+          method: "PUT",
+          onProgress: (pct) => setUploadProgress(pct),
+        }
       );
-      setBanner({
-        type: "success",
-        text: `Replaced '${updated.title}' with v${updated.version}.`,
-      });
+      if (updated.processing_status === "indexed") {
+        setBanner({
+          type: "success",
+          text: `Replaced '${updated.title}' with v${updated.version} (${updated.chunk_count} chunks indexed).`,
+        });
+      } else {
+        setBanner({
+          type: "error",
+          text: `Replaced '${updated.title}', but indexing status is '${updated.processing_status}': ${updated.error_message || "Indexing failed."}`,
+        });
+      }
       await loadDocuments(search);
     } catch (err) {
       setBanner({
@@ -177,6 +195,7 @@ export default function AdminDocumentsPage() {
     } finally {
       setReplaceTargetId(null);
       e.target.value = "";
+      setTimeout(() => setUploadProgress(0), 600);
     }
   }
 
@@ -311,7 +330,17 @@ export default function AdminDocumentsPage() {
             </div>
 
             {uploadProgress > 0 && (
-              <div className="mt-4">
+              <div className="mt-4 space-y-1">
+                <div className="flex justify-between text-[11px] font-medium text-slate-600">
+                  <span>
+                    {uploadProgress < 90
+                      ? "Uploading file to backend..."
+                      : uploadProgress < 100
+                        ? "Extracting text & indexing chunks in ChromaDB..."
+                        : "Indexing confirmed"}
+                  </span>
+                  <span>{uploadProgress}%</span>
+                </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
                   <div
                     className="h-full bg-blue-600 transition-all"

@@ -121,10 +121,23 @@ export interface SupportTicket {
   notes: TicketNote[];
 }
 
+export interface RecentSupportActivity {
+  id: string;
+  ticket_number: string;
+  issue: string;
+  category: string;
+  priority: "low" | "medium" | "high" | "urgent" | string;
+  status: "open" | "in_progress" | "waiting_for_customer" | "resolved" | "closed" | string;
+  updated_at: string;
+  latest_note?: string | null;
+}
+
 export interface CustomerOverview {
   customer_name: string;
   total_conversations: number;
   active_tickets: number;
+  recent_conversations: ConversationSummary[];
+  recent_support_activity: RecentSupportActivity[];
   recently_answered_questions: Array<{
     conversation_id: string;
     question: string;
@@ -135,6 +148,7 @@ export interface CustomerOverview {
 }
 
 export interface AdminDashboardStats {
+  total_users: number;
   total_customers: number;
   total_conversations: number;
   total_documents: number;
@@ -144,6 +158,10 @@ export interface AdminDashboardStats {
   resolved_tickets: number;
   handoff_count: number;
   avg_response_time_ms: number;
+  total_ai_responses: number;
+  successful_answer_rate: number;
+  handoff_rate: number;
+  refusal_rate: number;
   recent_audit_logs: Array<{
     id: string;
     action: string;

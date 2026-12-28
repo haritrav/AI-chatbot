@@ -73,9 +73,12 @@ def _set_auth_cookies(
 
 
 def _clear_auth_cookies(response: Response) -> None:
-    response.delete_cookie(ACCESS_COOKIE_NAME, path="/")
-    response.delete_cookie(REFRESH_COOKIE_NAME, path="/api/auth")
-    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
+    settings = get_settings()
+    secure = settings.COOKIE_SECURE
+    samesite = "none" if secure else "lax"
+    response.delete_cookie(ACCESS_COOKIE_NAME, path="/", secure=secure, samesite=samesite)
+    response.delete_cookie(REFRESH_COOKIE_NAME, path="/api/auth", secure=secure, samesite=samesite)
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/", secure=secure, samesite=samesite)
 
 
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)

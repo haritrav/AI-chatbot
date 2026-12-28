@@ -13,6 +13,14 @@ let inMemoryAccessToken: string | null =
 let inMemoryCsrfToken: string | null =
   typeof window !== "undefined" ? window.sessionStorage.getItem(CSRF_STORAGE_KEY) : null;
 
+let refreshPromise: Promise<boolean> | null = null;
+const inFlightRequests = new Map<string, Promise<unknown>>();
+let authExpiredListener: (() => void) | null = null;
+
+export function registerAuthExpiredListener(listener: (() => void) | null) {
+  authExpiredListener = listener;
+}
+
 export function setAuthTokens(accessToken: string | null, csrfToken?: string | null) {
   inMemoryAccessToken = accessToken;
   if (typeof window !== "undefined") {
@@ -51,91 +59,255 @@ export class ApiError extends Error {
   }
 }
 
+function buildNetworkError(): ApiError {
+  const isBrowserNonLocal =
+    typeof window !== "undefined" &&
+    !["localhost", "127.0.0.1"].includes(window.location.hostname);
+  if (isBrowserNonLocal && API_BASE.includes("localhost")) {
+    return new ApiError(
+      "Backend API URL is not configured. Set NEXT_PUBLIC_API_URL in your deployment Environment Variables to your deployed FastAPI backend URL and redeploy.",
+      0,
+      "BACKEND_URL_NOT_CONFIGURED"
+    );
+  }
+  return new ApiError(
+    `Unable to reach the SupportIQ backend at ${API_BASE}. Check that the FastAPI server is running and CORS_ORIGINS allows this site.`,
+    0,
+    "NETWORK_ERROR"
+  );
+}
+
+function extractDetail(data: unknown, fallbackStatus: number): { detail: string; errorCode?: string } {
+  if (data && typeof data === "object") {
+    const obj = data as { detail?: unknown; error_code?: string };
+    const detail =
+      typeof obj.detail === "string"
+        ? obj.detail
+        : Array.isArray(obj.detail)
+          ? obj.detail.map((d: { msg?: string }) => d.msg).filter(Boolean).join(" ")
+          : `Request failed with status ${fallbackStatus}`;
+    return { detail: detail || "Request failed. Please try again.", errorCode: obj.error_code };
+  }
+  return { detail: `Request failed with status ${fallbackStatus}` };
+}
+
 async function parseError(res: Response): Promise<ApiError> {
   try {
     const data = await res.json();
-    const detail =
-      typeof data?.detail === "string"
-        ? data.detail
-        : Array.isArray(data?.detail)
-          ? data.detail.map((d: { msg?: string }) => d.msg).join(" ")
-          : "Request failed. Please try again.";
-    return new ApiError(detail, res.status, data?.error_code);
+    const { detail, errorCode } = extractDetail(data, res.status);
+    return new ApiError(detail, res.status, errorCode);
   } catch {
     return new ApiError(`Request failed with status ${res.status}`, res.status);
   }
 }
 
-async function tryRefreshSession(): Promise<boolean> {
-  try {
-    const csrf = getCookie("supportiq_csrf_token") || inMemoryCsrfToken;
-    const headers: Record<string, string> = {};
-    if (csrf) headers["X-CSRF-Token"] = csrf;
-    const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-      headers,
-    });
-    if (!res.ok) return false;
-    const data: AuthResponse = await res.json();
-    setAuthTokens(data.access_token, data.csrf_token);
-    return true;
-  } catch {
-    return false;
+function notifyAuthExpired() {
+  setAuthTokens(null, null);
+  if (authExpiredListener) {
+    authExpiredListener();
   }
 }
 
-export async function apiRequest<T>(
-  path: string,
-  options: RequestInit & { skipAuthRefresh?: boolean } = {}
-): Promise<T> {
-  const { skipAuthRefresh, headers: customHeaders, ...rest } = options;
+async function tryRefreshSession(): Promise<boolean> {
+  if (refreshPromise) {
+    return refreshPromise;
+  }
+
+  refreshPromise = (async () => {
+    try {
+      const csrf = getCookie("supportiq_csrf_token") || inMemoryCsrfToken;
+      const headers: Record<string, string> = {};
+      if (csrf) headers["X-CSRF-Token"] = csrf;
+      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers,
+      });
+      if (!res.ok) {
+        return false;
+      }
+      const data: AuthResponse = await res.json();
+      setAuthTokens(data.access_token, data.csrf_token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+}
+
+function buildAuthHeaders(method: string, body: BodyInit | null | undefined, customHeaders?: HeadersInit): Headers {
   const headers = new Headers(customHeaders || {});
 
   if (inMemoryAccessToken && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${inMemoryAccessToken}`);
   }
 
-  const method = (rest.method || "GET").toUpperCase();
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
     const csrf = getCookie("supportiq_csrf_token") || inMemoryCsrfToken;
-    if (csrf) {
+    if (csrf && !headers.has("X-CSRF-Token")) {
       headers.set("X-CSRF-Token", csrf);
     }
-    if (!(rest.body instanceof FormData) && !headers.has("Content-Type")) {
+    if (!(body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
   }
 
-  let res: Response;
-  try {
-    res = await fetch(`${API_BASE}${path}`, {
-      ...rest,
-      headers,
-      credentials: "include",
-    });
-  } catch {
-    const isBrowserNonLocal =
-      typeof window !== "undefined" &&
-      !["localhost", "127.0.0.1"].includes(window.location.hostname);
-    if (isBrowserNonLocal && API_BASE.includes("localhost")) {
-      throw new ApiError(
-        "Backend API URL is not configured. Set NEXT_PUBLIC_API_URL in your Vercel Environment Variables to your deployed FastAPI backend URL and redeploy.",
-        0,
-        "BACKEND_URL_NOT_CONFIGURED"
-      );
-    }
-    throw new ApiError(
-      `Unable to reach the SupportIQ backend at ${API_BASE}. Check that the FastAPI server is running and CORS_ORIGINS allows this site.`,
-      0,
-      "NETWORK_ERROR"
-    );
+  return headers;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit & { skipAuthRefresh?: boolean; dedupeKey?: string } = {}
+): Promise<T> {
+  const { skipAuthRefresh, dedupeKey, headers: customHeaders, ...rest } = options;
+  const method = (rest.method || "GET").toUpperCase();
+
+  // Prevent duplicate concurrent GET requests or explicitly keyed mutations
+  const effectiveKey =
+    dedupeKey || (method === "GET" ? `GET:${path}` : null);
+
+  if (effectiveKey && !skipAuthRefresh && inFlightRequests.has(effectiveKey)) {
+    return inFlightRequests.get(effectiveKey) as Promise<T>;
   }
 
-  if (res.status === 401 && !skipAuthRefresh && path !== "/api/auth/login") {
+  const execute = async (): Promise<T> => {
+    const headers = buildAuthHeaders(method, rest.body, customHeaders);
+
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}${path}`, {
+        ...rest,
+        method,
+        headers,
+        credentials: "include",
+      });
+    } catch {
+      throw buildNetworkError();
+    }
+
+    if (res.status === 401 && !skipAuthRefresh && path !== "/api/auth/login") {
+      const refreshed = await tryRefreshSession();
+      if (refreshed) {
+        return apiRequest<T>(path, { ...options, skipAuthRefresh: true });
+      }
+      notifyAuthExpired();
+    }
+
+    if (!res.ok) {
+      throw await parseError(res);
+    }
+
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    return res.json() as Promise<T>;
+  };
+
+  if (effectiveKey && !skipAuthRefresh) {
+    const promise = execute().finally(() => {
+      inFlightRequests.delete(effectiveKey);
+    });
+    inFlightRequests.set(effectiveKey, promise);
+    return promise;
+  }
+
+  return execute();
+}
+
+export async function uploadWithProgress<T>(
+  path: string,
+  formData: FormData,
+  options: {
+    method?: "POST" | "PUT";
+    onProgress?: (percent: number) => void;
+    skipAuthRefresh?: boolean;
+  } = {}
+): Promise<T> {
+  const { method = "POST", onProgress, skipAuthRefresh = false } = options;
+
+  const attemptUpload = () =>
+    new Promise<{ status: number; bodyText: string }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, `${API_BASE}${path}`, true);
+      xhr.withCredentials = true;
+
+      if (inMemoryAccessToken) {
+        xhr.setRequestHeader("Authorization", `Bearer ${inMemoryAccessToken}`);
+      }
+      const csrf = getCookie("supportiq_csrf_token") || inMemoryCsrfToken;
+      if (csrf) {
+        xhr.setRequestHeader("X-CSRF-Token", csrf);
+      }
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          // Reserve 90-100% for backend extraction & ChromaDB indexing completion
+          const uploadPct = Math.min(90, Math.round((event.loaded / event.total) * 90));
+          onProgress(uploadPct);
+        }
+      };
+
+      xhr.onload = () => {
+        resolve({ status: xhr.status, bodyText: xhr.responseText || "" });
+      };
+      xhr.onerror = () => {
+        reject(buildNetworkError());
+      };
+
+      xhr.send(formData);
+    });
+
+  let response = await attemptUpload();
+
+  if (response.status === 401 && !skipAuthRefresh) {
     const refreshed = await tryRefreshSession();
     if (refreshed) {
-      return apiRequest<T>(path, { ...options, skipAuthRefresh: true });
+      response = await attemptUpload();
+    } else {
+      notifyAuthExpired();
+    }
+  }
+
+  if (response.status < 200 || response.status >= 300) {
+    try {
+      const parsed = JSON.parse(response.bodyText);
+      const { detail, errorCode } = extractDetail(parsed, response.status);
+      throw new ApiError(detail, response.status, errorCode);
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      throw new ApiError(`Upload failed with status ${response.status}`, response.status);
+    }
+  }
+
+  if (onProgress) onProgress(100);
+  return JSON.parse(response.bodyText) as T;
+}
+
+export async function downloadAuthenticatedFile(path: string, filename: string): Promise<void> {
+  const doFetch = async (): Promise<Response> => {
+    const headers = buildAuthHeaders("GET", undefined);
+    try {
+      return await fetch(`${API_BASE}${path}`, {
+        method: "GET",
+        headers,
+        credentials: "include",
+      });
+    } catch {
+      throw buildNetworkError();
+    }
+  };
+
+  let res = await doFetch();
+  if (res.status === 401) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      res = await doFetch();
+    } else {
+      notifyAuthExpired();
     }
   }
 
@@ -143,10 +315,15 @@ export async function apiRequest<T>(
     throw await parseError(res);
   }
 
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  return res.json() as Promise<T>;
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 export function getApiBaseUrl(): string {

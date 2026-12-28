@@ -1,15 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Shield, Trash2 } from "lucide-react";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardShell } from "@/components/DashboardShell";
 import { useAuth } from "@/hooks/useAuth";
-import { ApiError, apiRequest, setAuthTokens } from "@/services/api";
+import { ApiError, apiRequest } from "@/services/api";
 
 export default function CustomerSettingsPage() {
-  const { user, logout, refreshUser } = useAuth();
+  const { user, logout, refreshUser, clearAuth } = useAuth();
   const router = useRouter();
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -27,7 +27,16 @@ export default function CustomerSettingsPage() {
   );
   const [prefSaving, setPrefSaving] = useState(false);
   const [prefMsg, setPrefMsg] = useState<string | null>(null);
+  const [prefErr, setPrefErr] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user?.notification_preferences) {
+      setTicketAlerts(user.notification_preferences.email_ticket_updates ?? true);
+      setSecurityAlerts(user.notification_preferences.email_security_alerts ?? true);
+    }
+  }, [user]);
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
@@ -58,6 +67,7 @@ export default function CustomerSettingsPage() {
     e.preventDefault();
     setPrefSaving(true);
     setPrefMsg(null);
+    setPrefErr(null);
     try {
       await apiRequest("/api/users/notifications", {
         method: "PATCH",
@@ -68,6 +78,8 @@ export default function CustomerSettingsPage() {
       });
       await refreshUser();
       setPrefMsg("Notification preferences updated.");
+    } catch (err) {
+      setPrefErr(err instanceof ApiError ? err.message : "Failed to update notification preferences.");
     } finally {
       setPrefSaving(false);
     }
@@ -82,10 +94,13 @@ export default function CustomerSettingsPage() {
       return;
     }
     setDeleting(true);
+    setDeleteErr(null);
     try {
       await apiRequest("/api/users/me", { method: "DELETE" });
-      setAuthTokens(null, null);
+      clearAuth();
       router.push("/");
+    } catch (err) {
+      setDeleteErr(err instanceof ApiError ? err.message : "Failed to delete account.");
     } finally {
       setDeleting(false);
     }
@@ -159,6 +174,11 @@ export default function CustomerSettingsPage() {
                 {prefMsg}
               </div>
             )}
+            {prefErr && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
+                {prefErr}
+              </div>
+            )}
             <form onSubmit={handleSavePrefs} className="mt-4 space-y-3">
               <label className="flex items-center gap-2.5 text-sm text-slate-700">
                 <input
@@ -194,6 +214,11 @@ export default function CustomerSettingsPage() {
             <p className="mt-1 text-xs text-slate-600">
               Sign out across this session or permanently erase your account and conversation history.
             </p>
+            {deleteErr && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
+                {deleteErr}
+              </div>
+            )}
             <div className="mt-4 flex flex-wrap gap-3">
               <button
                 type="button"

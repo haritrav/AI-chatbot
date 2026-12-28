@@ -92,7 +92,7 @@ export default function CustomerConversationsPage() {
                   key={conv.id}
                   className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
                 >
-                  <Link href={`/chat?id=${conv.id}`} className="min-w-0 flex-1">
+                  <Link href={`/conversations/${conv.id}`} className="min-w-0 flex-1">
                     <div className="flex items-center gap-2.5">
                       <h3 className="truncate text-sm font-bold text-navy-900">{conv.title}</h3>
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-slate-700">
@@ -109,14 +109,22 @@ export default function CustomerConversationsPage() {
                       {new Date(conv.updated_at).toLocaleString()}
                     </p>
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(conv.id)}
-                    className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                    title="Delete conversation"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/chat?id=${conv.id}`}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-navy-800 hover:bg-slate-50"
+                    >
+                      Open Chat
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(conv.id)}
+                      className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      title="Delete conversation"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

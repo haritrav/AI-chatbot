@@ -18,7 +18,18 @@ from app.models.entities import (
     User,
 )
 from app.schemas.auth import UserOut
-from app.schemas.support import AdminUserUpdateRequest, ConversationDetailOut, MessageOut
+from app.schemas.support import (
+    AdminAnalyticsOut,
+    AdminDashboardOut,
+    AdminUserUpdateRequest,
+    AuditLogOut,
+    CategoryCountOut,
+    ConversationDetailOut,
+    DailyConversationCountOut,
+    FrequentlyAskedOut,
+    GuardrailBreakdownOut,
+    MessageOut,
+)
 from app.security.dependencies import require_admin
 from app.security.rate_limit import get_client_ip
 from app.services.audit_service import record_audit_log
@@ -26,11 +37,12 @@ from app.services.audit_service import record_audit_log
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 
-@router.get("/dashboard")
+@router.get("/dashboard", response_model=AdminDashboardOut)
 def get_admin_dashboard(
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    total_users = db.scalar(select(func.count(User.id))) or 0
     total_customers = db.scalar(select(func.count(User.id)).where(User.role == "customer")) or 0
     total_conversations = db.scalar(select(func.count(Conversation.id))) or 0
     total_documents = db.scalar(select(func.count(Document.id))) or 0
@@ -57,39 +69,48 @@ def get_admin_dashboard(
     handoff_count = (
         db.scalar(select(func.count(Conversation.id)).where(Conversation.status == "escalated")) or 0
     )
-    avg_latency = db.scalar(
-        select(func.avg(Message.latency_ms)).where(
-            Message.sender == "assistant",
-            Message.latency_ms.is_not(None),
-        )
+
+    assistant_msgs = list(db.scalars(select(Message).where(Message.sender == "assistant")))
+    total_ai_responses = len(assistant_msgs)
+    passed_count = sum(1 for m in assistant_msgs if m.guardrail_status == "passed")
+    escalated_msg_count = sum(1 for m in assistant_msgs if m.guardrail_status == "escalated")
+    refusal_count = sum(
+        1 for m in assistant_msgs if m.guardrail_status in {"blocked_input", "off_topic", "blocked_output"}
     )
+    latencies = [m.latency_ms for m in assistant_msgs if m.latency_ms is not None]
+    avg_latency = (sum(latencies) / len(latencies)) if latencies else None
 
     recent_audit = list(
         db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(10))
     )
 
-    return {
-        "total_customers": int(total_customers),
-        "total_conversations": int(total_conversations),
-        "total_documents": int(total_documents),
-        "indexed_documents": int(indexed_documents),
-        "total_tickets": int(total_tickets),
-        "open_tickets": int(open_tickets),
-        "resolved_tickets": int(resolved_tickets),
-        "handoff_count": int(handoff_count),
-        "avg_response_time_ms": round(float(avg_latency), 1) if avg_latency is not None else 0.0,
-        "recent_audit_logs": [
-            {
-                "id": str(log.id),
-                "action": log.action,
-                "target_type": log.target_type,
-                "target_id": log.target_id,
-                "details": log.details,
-                "created_at": log.created_at.isoformat(),
-            }
+    return AdminDashboardOut(
+        total_users=int(total_users),
+        total_customers=int(total_customers),
+        total_conversations=int(total_conversations),
+        total_documents=int(total_documents),
+        indexed_documents=int(indexed_documents),
+        total_tickets=int(total_tickets),
+        open_tickets=int(open_tickets),
+        resolved_tickets=int(resolved_tickets),
+        handoff_count=int(handoff_count),
+        avg_response_time_ms=round(float(avg_latency), 1) if avg_latency is not None else 0.0,
+        total_ai_responses=total_ai_responses,
+        successful_answer_rate=round((passed_count / total_ai_responses) * 100, 1) if total_ai_responses else 0.0,
+        handoff_rate=round((escalated_msg_count / total_ai_responses) * 100, 1) if total_ai_responses else 0.0,
+        refusal_rate=round((refusal_count / total_ai_responses) * 100, 1) if total_ai_responses else 0.0,
+        recent_audit_logs=[
+            AuditLogOut(
+                id=str(log.id),
+                action=log.action,
+                target_type=log.target_type,
+                target_id=log.target_id,
+                details=log.details,
+                created_at=log.created_at.isoformat(),
+            )
             for log in recent_audit
         ],
-    }
+    )
 
 
 @router.get("/users", response_model=list[UserOut])
@@ -234,7 +255,7 @@ def get_admin_conversation_detail(
     )
 
 
-@router.get("/analytics")
+@router.get("/analytics", response_model=AdminAnalyticsOut)
 def get_ai_analytics(
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
@@ -282,18 +303,18 @@ def get_ai_analytics(
         {"category": cat, "count": count} for cat, count in cat_counter.most_common(8)
     ]
 
-    return {
-        "total_ai_responses": total_responses,
-        "successful_answer_rate": round((passed_count / total_responses) * 100, 1) if total_responses else 0.0,
-        "handoff_rate": round((handoff_count / total_responses) * 100, 1) if total_responses else 0.0,
-        "refusal_rate": round((refusal_count / total_responses) * 100, 1) if total_responses else 0.0,
-        "avg_response_latency_ms": avg_latency_ms,
-        "daily_conversations": daily_conversations,
-        "frequently_asked_questions": frequently_asked,
-        "unanswered_question_categories": unanswered_categories,
-        "guardrail_breakdown": {
-            "passed": passed_count,
-            "escalated": handoff_count,
-            "blocked_or_off_topic": refusal_count,
-        },
-    }
+    return AdminAnalyticsOut(
+        total_ai_responses=total_responses,
+        successful_answer_rate=round((passed_count / total_responses) * 100, 1) if total_responses else 0.0,
+        handoff_rate=round((handoff_count / total_responses) * 100, 1) if total_responses else 0.0,
+        refusal_rate=round((refusal_count / total_responses) * 100, 1) if total_responses else 0.0,
+        avg_response_latency_ms=avg_latency_ms,
+        daily_conversations=[DailyConversationCountOut(**item) for item in daily_conversations],
+        frequently_asked_questions=[FrequentlyAskedOut(**item) for item in frequently_asked],
+        unanswered_question_categories=[CategoryCountOut(**item) for item in unanswered_categories],
+        guardrail_breakdown=GuardrailBreakdownOut(
+            passed=passed_count,
+            escalated=handoff_count,
+            blocked_or_off_topic=refusal_count,
+        ),
+    )

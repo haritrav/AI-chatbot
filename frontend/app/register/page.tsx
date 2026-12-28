@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
@@ -13,6 +14,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { PublicNavbar } from "@/components/PublicNavbar";
+import { useAuth } from "@/hooks/useAuth";
 import { ApiError, apiRequest } from "@/services/api";
 
 interface PasswordChecks {
@@ -34,6 +36,15 @@ function evaluatePassword(pw: string): PasswordChecks {
 }
 
 export default function RegisterPage() {
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      router.replace(user.role === "admin" ? "/admin/dashboard" : "/dashboard");
+    }
+  }, [authLoading, user, router]);
+
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");

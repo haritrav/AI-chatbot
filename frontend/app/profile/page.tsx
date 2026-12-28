@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardShell } from "@/components/DashboardShell";
@@ -15,13 +15,24 @@ export default function CustomerProfilePage() {
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    refreshUser();
+  }, [refreshUser]);
+
+  useEffect(() => {
+    if (user) {
+      setFullName(user.full_name);
+      setPhone(user.phone || "");
+    }
+  }, [user]);
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setSuccess(null);
     setError(null);
     try {
-      await apiRequest("/api/users/profile", {
+      await apiRequest("/api/users/me", {
         method: "PATCH",
         body: JSON.stringify({ full_name: fullName.trim(), phone: phone.trim() || null }),
       });

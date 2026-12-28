@@ -6,14 +6,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database.session import get_db
-from app.models.entities import Conversation, Message, RefreshSession, SupportTicket, User
+from app.models.entities import Conversation, Message, RefreshSession, SupportTicket, TicketNote, User
 from app.schemas.auth import (
     ChangePasswordRequest,
     MessageResponse,
     UpdateNotificationPreferencesRequest,
     UpdateProfileRequest,
     UserOut,
+)
+from app.schemas.support import (
+    ConversationOut,
+    CustomerDashboardOut,
+    RecentQuestionOut,
+    RecentSupportActivityOut,
 )
 from app.security.dependencies import (
     ACCESS_COOKIE_NAME,
@@ -28,7 +35,8 @@ from app.services.audit_service import record_audit_log
 router = APIRouter(prefix="/api", tags=["Customer Profile & Dashboard"])
 
 
-@router.get("/dashboard/overview")
+@router.get("/dashboard", response_model=CustomerDashboardOut)
+@router.get("/dashboard/overview", response_model=CustomerDashboardOut)
 def get_customer_overview(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -55,37 +63,81 @@ def get_customer_overview(
             .limit(5)
         )
     )
-    recent_qa = []
+    recent_conversations: list[ConversationOut] = []
+    recent_qa: list[RecentQuestionOut] = []
     for conv in recent_convs:
         msgs = list(
             db.scalars(
                 select(Message)
                 .where(Message.conversation_id == conv.id)
                 .order_by(Message.created_at.desc())
-                .limit(2)
+            )
+        )
+        recent_conversations.append(
+            ConversationOut(
+                id=conv.id,
+                user_id=conv.user_id,
+                title=conv.title,
+                status=conv.status,
+                created_at=conv.created_at,
+                updated_at=conv.updated_at,
+                last_message_preview=msgs[0].content[:120] if msgs else None,
+                message_count=len(msgs),
             )
         )
         assistant_m = next((m for m in msgs if m.sender == "assistant"), None)
         user_m = next((m for m in msgs if m.sender == "user"), None)
         if assistant_m:
             recent_qa.append(
-                {
-                    "conversation_id": str(conv.id),
-                    "question": user_m.content if user_m else conv.title,
-                    "answer_preview": assistant_m.content[:180],
-                    "citations": assistant_m.citations,
-                    "created_at": assistant_m.created_at.isoformat(),
-                }
+                RecentQuestionOut(
+                    conversation_id=str(conv.id),
+                    question=user_m.content if user_m else conv.title,
+                    answer_preview=assistant_m.content[:180],
+                    citations=assistant_m.citations,
+                    created_at=assistant_m.created_at.isoformat(),
+                )
             )
 
-    return {
-        "customer_name": current_user.full_name,
-        "total_conversations": int(total_conversations),
-        "active_tickets": int(active_tickets),
-        "recently_answered_questions": recent_qa,
-    }
+    recent_tickets = list(
+        db.scalars(
+            select(SupportTicket)
+            .where(SupportTicket.user_id == current_user.id)
+            .order_by(SupportTicket.updated_at.desc())
+            .limit(5)
+        )
+    )
+    recent_support_activity: list[RecentSupportActivityOut] = []
+    for ticket in recent_tickets:
+        latest_note = db.scalar(
+            select(TicketNote)
+            .where(TicketNote.ticket_id == ticket.id, TicketNote.is_internal.is_(False))
+            .order_by(TicketNote.created_at.desc())
+            .limit(1)
+        )
+        recent_support_activity.append(
+            RecentSupportActivityOut(
+                id=str(ticket.id),
+                ticket_number=ticket.ticket_number,
+                issue=ticket.issue,
+                category=ticket.category,
+                priority=ticket.priority,
+                status=ticket.status,
+                updated_at=ticket.updated_at.isoformat(),
+                latest_note=latest_note.content[:140] if latest_note else None,
+            )
+        )
+
+    return CustomerDashboardOut(
+        customer_name=current_user.full_name,
+        total_conversations=int(total_conversations),
+        active_tickets=int(active_tickets),
+        recent_conversations=recent_conversations,
+        recent_support_activity=recent_support_activity,
+        recently_answered_questions=recent_qa,
+    )
 
 
+@router.patch("/users/me", response_model=UserOut)
 @router.patch("/users/profile", response_model=UserOut)
 def update_profile(
     payload: UpdateProfileRequest,
@@ -174,9 +226,12 @@ def delete_my_account(
     db.delete(current_user)
     db.commit()
 
-    response.delete_cookie(ACCESS_COOKIE_NAME, path="/")
-    response.delete_cookie(REFRESH_COOKIE_NAME, path="/api/auth")
-    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
+    settings = get_settings()
+    secure = settings.COOKIE_SECURE
+    samesite = "none" if secure else "lax"
+    response.delete_cookie(ACCESS_COOKIE_NAME, path="/", secure=secure, samesite=samesite)
+    response.delete_cookie(REFRESH_COOKIE_NAME, path="/api/auth", secure=secure, samesite=samesite)
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/", secure=secure, samesite=samesite)
 
     record_audit_log(
         db,

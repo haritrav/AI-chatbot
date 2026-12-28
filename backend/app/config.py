@@ -75,6 +75,14 @@ class Settings(BaseSettings):
     AUTH_RATE_LIMIT_PER_MINUTE: int = 20
     CHAT_RATE_LIMIT_PER_MINUTE: int = 30
 
+    @field_validator("CORS_ORIGINS")
+    @classmethod
+    def validate_cors_origins(cls, value: str) -> str:
+        origins = [o.strip() for o in value.split(",") if o.strip()]
+        if "*" in origins:
+            raise ValueError("Wildcard '*' cannot be used in CORS_ORIGINS with credentialed authentication.")
+        return value
+
     @field_validator("LLM_PROVIDER")
     @classmethod
     def validate_provider(cls, value: str) -> str:

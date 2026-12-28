@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class CitationOut(BaseModel):
@@ -20,6 +20,14 @@ class CitationOut(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     conversation_id: UUID | None = None
+
+    @field_validator("message")
+    @classmethod
+    def validate_non_empty_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Message cannot be empty.")
+        return cleaned
 
 
 class MessageOut(BaseModel):
@@ -146,3 +154,91 @@ class ContactRequest(BaseModel):
     email: EmailStr
     subject: str = Field(min_length=3, max_length=200)
     message: str = Field(min_length=10, max_length=3000)
+
+
+class RecentQuestionOut(BaseModel):
+    conversation_id: str
+    question: str
+    answer_preview: str
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: str
+
+
+class RecentSupportActivityOut(BaseModel):
+    id: str
+    ticket_number: str
+    issue: str
+    category: str
+    priority: str
+    status: str
+    updated_at: str
+    latest_note: str | None = None
+
+
+class CustomerDashboardOut(BaseModel):
+    customer_name: str
+    total_conversations: int
+    active_tickets: int
+    recent_conversations: list[ConversationOut] = Field(default_factory=list)
+    recent_support_activity: list[RecentSupportActivityOut] = Field(default_factory=list)
+    recently_answered_questions: list[RecentQuestionOut] = Field(default_factory=list)
+
+
+class AuditLogOut(BaseModel):
+    id: str
+    action: str
+    target_type: str
+    target_id: str | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+
+
+class AdminDashboardOut(BaseModel):
+    total_users: int
+    total_customers: int
+    total_conversations: int
+    total_documents: int
+    indexed_documents: int
+    total_tickets: int
+    open_tickets: int
+    resolved_tickets: int
+    handoff_count: int
+    avg_response_time_ms: float
+    total_ai_responses: int
+    successful_answer_rate: float
+    handoff_rate: float
+    refusal_rate: float
+    recent_audit_logs: list[AuditLogOut] = Field(default_factory=list)
+
+
+class DailyConversationCountOut(BaseModel):
+    date: str
+    count: int
+
+
+class FrequentlyAskedOut(BaseModel):
+    question: str
+    count: int
+
+
+class CategoryCountOut(BaseModel):
+    category: str
+    count: int
+
+
+class GuardrailBreakdownOut(BaseModel):
+    passed: int
+    escalated: int
+    blocked_or_off_topic: int
+
+
+class AdminAnalyticsOut(BaseModel):
+    total_ai_responses: int
+    successful_answer_rate: float
+    handoff_rate: float
+    refusal_rate: float
+    avg_response_latency_ms: float
+    daily_conversations: list[DailyConversationCountOut]
+    frequently_asked_questions: list[FrequentlyAskedOut]
+    unanswered_question_categories: list[CategoryCountOut]
+    guardrail_breakdown: GuardrailBreakdownOut

@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiRequest, setAuthTokens } from "@/services/api";
+import { apiRequest, registerAuthExpiredListener, setAuthTokens } from "@/services/api";
 import type { AuthResponse, User } from "@/types";
 
 interface AuthContextValue {
@@ -11,6 +11,7 @@ interface AuthContextValue {
   login: (email: string, password: string, rememberMe: boolean) => Promise<User>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<User | null>;
+  clearAuth: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -19,6 +20,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
+
+  const clearAuth = useCallback(() => {
+    setAuthTokens(null, null);
+    setUser(null);
+  }, []);
+
+  useEffect(() => {
+    registerAuthExpiredListener(() => {
+      setUser(null);
+    });
+    return () => registerAuthExpiredListener(null);
+  }, []);
 
   const refreshUser = useCallback(async (): Promise<User | null> => {
     try {
@@ -53,6 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const data = await apiRequest<AuthResponse>("/api/auth/login", {
         method: "POST",
         skipAuthRefresh: true,
+        dedupeKey: "auth:login",
         body: JSON.stringify({
           email,
           password,
@@ -71,18 +85,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await apiRequest("/api/auth/logout", {
         method: "POST",
         skipAuthRefresh: true,
+        dedupeKey: "auth:logout",
       });
     } catch {
       // Clear local state regardless
     } finally {
-      setAuthTokens(null, null);
-      setUser(null);
+      clearAuth();
       router.push("/login");
     }
-  }, [router]);
+  }, [clearAuth, router]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, refreshUser, clearAuth }}>
       {children}
     </AuthContext.Provider>
   );

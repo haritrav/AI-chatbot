@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardShell } from "@/components/DashboardShell";
-import { ApiError, apiRequest, getApiBaseUrl } from "@/services/api";
+import { ApiError, apiRequest, downloadAuthenticatedFile } from "@/services/api";
 import type {
   ChatMessage,
   ChatResponse,
@@ -70,8 +70,8 @@ function ChatWorkspace() {
     try {
       const list = await apiRequest<ConversationSummary[]>("/api/conversations");
       setConversations(list);
-    } catch {
-      // Ignore sidebar error
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not load conversation history.");
     } finally {
       setLoadingHistory(false);
     }
@@ -391,8 +391,16 @@ function ChatWorkspace() {
                                   <p className="font-semibold text-navy-900">{cit.title}</p>
                                   <p className="text-[11px] text-slate-500">
                                     {cit.section_heading ? `${cit.section_heading} ` : ""}
-                                    {cit.page_number ? `• Page ${cit.page_number}` : ""}
+                                    {cit.page_number ? `• Page ${cit.page_number} ` : ""}
+                                    {typeof cit.score === "number"
+                                      ? `• Relevance ${Math.round(cit.score * 100)}%`
+                                      : ""}
                                   </p>
+                                  {cit.excerpt && (
+                                    <p className="mt-1 line-clamp-2 text-[11px] italic text-slate-600">
+                                      &ldquo;{cit.excerpt}&rdquo;
+                                    </p>
+                                  )}
                                 </div>
                               </div>
                               <button
@@ -550,14 +558,20 @@ function ChatWorkspace() {
                 ) : (
                   <span />
                 )}
-                <a
-                  href={`${getApiBaseUrl()}/api/documents/${sourceModalDoc.id}/download`}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadAuthenticatedFile(
+                      `/api/documents/${sourceModalDoc.id}/download`,
+                      sourceModalDoc.filename
+                    ).catch((err) =>
+                      setError(err instanceof ApiError ? err.message : "Download failed.")
+                    )
+                  }
                   className="rounded-lg bg-navy-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-navy-700"
                 >
                   Download Original File
-                </a>
+                </button>
               </div>
             )}
           </div>
