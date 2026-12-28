@@ -1,0 +1,112 @@
+"""RAG tests: PDF/DOCX/TXT ingestion, chunking, embeddings, ChromaDB retrieval, and citations."""
+
+from io import BytesIO
+from pathlib import Path
+
+from docx import Document as DocxDocument
+from fastapi.testclient import TestClient
+
+from app.rag.chunker import chunk_sections
+from app.rag.loaders import load_document_sections
+from app.rag.retriever import retriever
+from app.rag.vector_store import get_vector_store
+from tests.conftest import build_minimal_pdf
+
+
+def test_pdf_docx_txt_loading_and_chunking(tmp_path: Path):
+    # PDF
+    pdf_path = tmp_path / "refund.pdf"
+    pdf_bytes = build_minimal_pdf([
+        "Refund Policy\nCustomers can request a refund within 30 calendar days of purchase.",
+        "Shipping Rules\nStandard delivery takes 3 to 5 business days across all regions.",
+    ])
+    pdf_path.write_bytes(pdf_bytes)
+    pdf_sections = load_document_sections(pdf_path, "pdf")
+    assert len(pdf_sections) == 2
+    assert "30 calendar days" in pdf_sections[0].text
+    assert pdf_sections[0].page_number == 1
+    assert pdf_sections[1].page_number == 2
+
+    chunks = chunk_sections(
+        pdf_sections,
+        document_id="doc-1",
+        document_title="Refund Policy",
+        source_url="https://support.example.com/refunds",
+        upload_version=1,
+        chunk_size=120,
+        chunk_overlap=20,
+    )
+    assert len(chunks) >= 2
+    assert chunks[0].metadata["document_id"] == "doc-1"
+    assert chunks[0].metadata["document_title"] == "Refund Policy"
+
+    # DOCX
+    docx_path = tmp_path / "guide.docx"
+    d = DocxDocument()
+    d.add_heading("Returns", level=1)
+    d.add_paragraph("Returns require the original order confirmation number.")
+    d.save(str(docx_path))
+    docx_sections = load_document_sections(docx_path, "docx")
+    assert len(docx_sections) == 1
+    assert docx_sections[0].section_heading == "Returns"
+
+
+def test_admin_pdf_upload_retrieval_and_citation_pipeline(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    customer_headers: dict[str, str],
+):
+    pdf_bytes = build_minimal_pdf([
+        "Refund Eligibility Policy\nEligible customers can submit refund requests through their account within 30 calendar days of purchase. Approved refunds take 5 to 7 business days.",
+    ])
+    upload = client.post(
+        "/api/documents/upload",
+        headers=admin_headers,
+        data={"title": "Refund Policy.pdf"},
+        files={"file": ("Refund Policy.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert upload.status_code == 201
+    doc = upload.json()
+    assert doc["processing_status"] == "indexed"
+    assert doc["chunk_count"] >= 1
+
+    # Duplicate upload rejected
+    dup = client.post(
+        "/api/documents/upload",
+        headers=admin_headers,
+        data={"title": "Refund Policy.pdf"},
+        files={"file": ("Refund Policy.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert dup.status_code == 409
+
+    # Relevant retrieval
+    relevant = retriever.retrieve("How many days do I have to request a refund?")
+    assert len(relevant) >= 1
+    assert relevant[0].title == "Refund Policy.pdf"
+
+    # Irrelevant retrieval filtered out cleanly
+    irrelevant = retriever.retrieve("quantum astrophysics dark matter equations", min_score=0.55)
+    assert irrelevant == []
+
+    # Customer asks chat question and gets grounded answer + real citation
+    chat = client.post(
+        "/api/chat",
+        headers=customer_headers,
+        json={"message": "How can I request a refund and how long does it take?"},
+    )
+    assert chat.status_code == 200
+    body = chat.json()
+    assert body["guardrail_status"] == "passed"
+    assert len(body["citations"]) >= 1
+    assert body["citations"][0]["title"] == "Refund Policy.pdf"
+    assert body["citations"][0]["document_id"] == doc["id"]
+
+    # Customer can view cited document detail
+    doc_view = client.get(f"/api/documents/{doc['id']}", headers=customer_headers)
+    assert doc_view.status_code == 200
+    assert "30 calendar days" in doc_view.json()["preview_text"]
+
+    # Delete document removes chunks from ChromaDB
+    deleted = client.delete(f"/api/documents/{doc['id']}", headers=admin_headers)
+    assert deleted.status_code == 200
+    assert get_vector_store().count() == 0

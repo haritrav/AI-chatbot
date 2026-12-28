@@ -1,0 +1,13 @@
+# SupportIQ Orders and Shipping Policy
+
+## Order Tracking
+Customers can track their order status in real time from the Orders section using their order ID and confirmation email. Tracking numbers become active within 24 hours of dispatch.
+
+## Delivery Timelines
+Standard shipping takes 3 to 5 business days within the continental region. Express shipping arrives in 1 to 2 business days when ordered before 2:00 PM local time.
+
+## Order Modification and Cancellation
+Orders can be modified or canceled within 60 minutes of placement. Once an order enters warehouse fulfillment, cancellation is no longer guaranteed and a return request may be needed after delivery.
+
+## Damaged or Lost Packages
+If a package arrives damaged or has not updated tracking for more than 5 business days, customers should contact SupportIQ human support with their order ID and photos of any packaging damage.

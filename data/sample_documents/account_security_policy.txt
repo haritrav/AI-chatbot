@@ -1,0 +1,10 @@
+# SupportIQ Account Security and Access Policy
+
+## Password Reset
+To reset a forgotten password, click Forgot Password on the login page and enter your registered email address. A single-use password reset link valid for 30 minutes will be sent to your inbox.
+
+## Email Verification
+All new SupportIQ customer accounts require email verification before login is permitted. Verification links expire after 30 minutes and can be resent from the verification screen.
+
+## Account Protection and Privacy
+SupportIQ never asks customers for their password via chat or email. Customer conversations and support tickets are isolated per account and protected by role-based access control.

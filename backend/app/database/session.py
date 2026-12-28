@@ -1,0 +1,68 @@
+"""SQLAlchemy engine and session management."""
+
+from collections.abc import Generator
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from app.config import get_settings
+
+
+class Base(DeclarativeBase):
+    """Declarative base for all relational ORM models."""
+
+
+_engine = None
+_SessionLocal = None
+
+
+def _normalize_db_url(raw_url: str) -> str:
+    # Ensure psycopg3 driver is used for postgresql:// URLs
+    if raw_url.startswith("postgres://"):
+        raw_url = "postgresql://" + raw_url[len("postgres://") :]
+    if raw_url.startswith("postgresql://") and "+psycopg" not in raw_url:
+        raw_url = raw_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return raw_url
+
+
+def get_engine():
+    global _engine, _SessionLocal
+    if _engine is None:
+        settings = get_settings()
+        db_url = _normalize_db_url(settings.require_database_url())
+        connect_args = {}
+        if db_url.startswith("sqlite"):
+            connect_args = {"check_same_thread": False}
+        engine_kwargs: dict = {
+            "pool_pre_ping": True,
+            "connect_args": connect_args,
+        }
+        if not db_url.startswith("sqlite"):
+            engine_kwargs["pool_size"] = 5
+            engine_kwargs["max_overflow"] = 10
+        _engine = create_engine(db_url, **engine_kwargs)
+        _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
+    return _engine
+
+
+def reset_engine() -> None:
+    """Reset cached engine (used by tests when overriding DATABASE_URL)."""
+    global _engine, _SessionLocal
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _SessionLocal = None
+
+
+def get_session_factory() -> sessionmaker[Session]:
+    get_engine()
+    assert _SessionLocal is not None
+    return _SessionLocal
+
+
+def get_db() -> Generator[Session, None, None]:
+    session_factory = get_session_factory()
+    db = session_factory()
+    try:
+        yield db
+    finally:
+        db.close()
