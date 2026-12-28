@@ -5,13 +5,32 @@ import type { AuthResponse } from "@/types";
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
 
-let inMemoryAccessToken: string | null = null;
-let inMemoryCsrfToken: string | null = null;
+const ACCESS_STORAGE_KEY = "supportiq_access_token_mem";
+const CSRF_STORAGE_KEY = "supportiq_csrf_token_mem";
+
+let inMemoryAccessToken: string | null =
+  typeof window !== "undefined" ? window.sessionStorage.getItem(ACCESS_STORAGE_KEY) : null;
+let inMemoryCsrfToken: string | null =
+  typeof window !== "undefined" ? window.sessionStorage.getItem(CSRF_STORAGE_KEY) : null;
 
 export function setAuthTokens(accessToken: string | null, csrfToken?: string | null) {
   inMemoryAccessToken = accessToken;
+  if (typeof window !== "undefined") {
+    if (accessToken) {
+      window.sessionStorage.setItem(ACCESS_STORAGE_KEY, accessToken);
+    } else {
+      window.sessionStorage.removeItem(ACCESS_STORAGE_KEY);
+    }
+  }
   if (csrfToken !== undefined) {
     inMemoryCsrfToken = csrfToken;
+    if (typeof window !== "undefined") {
+      if (csrfToken) {
+        window.sessionStorage.setItem(CSRF_STORAGE_KEY, csrfToken);
+      } else {
+        window.sessionStorage.removeItem(CSRF_STORAGE_KEY);
+      }
+    }
   }
 }
 
@@ -88,11 +107,30 @@ export async function apiRequest<T>(
     }
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...rest,
-    headers,
-    credentials: "include",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...rest,
+      headers,
+      credentials: "include",
+    });
+  } catch {
+    const isBrowserNonLocal =
+      typeof window !== "undefined" &&
+      !["localhost", "127.0.0.1"].includes(window.location.hostname);
+    if (isBrowserNonLocal && API_BASE.includes("localhost")) {
+      throw new ApiError(
+        "Backend API URL is not configured. Set NEXT_PUBLIC_API_URL in your Vercel Environment Variables to your deployed FastAPI backend URL and redeploy.",
+        0,
+        "BACKEND_URL_NOT_CONFIGURED"
+      );
+    }
+    throw new ApiError(
+      `Unable to reach the SupportIQ backend at ${API_BASE}. Check that the FastAPI server is running and CORS_ORIGINS allows this site.`,
+      0,
+      "NETWORK_ERROR"
+    );
+  }
 
   if (res.status === 401 && !skipAuthRefresh && path !== "/api/auth/login") {
     const refreshed = await tryRefreshSession();
