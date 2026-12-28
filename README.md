@@ -99,6 +99,8 @@ cd supportiq/backend
 
 ## Production Deployment
 
-- **Frontend (Vercel):** Deploy `supportiq/frontend` to Vercel and set `NEXT_PUBLIC_API_URL` to your deployed FastAPI backend URL.
-- **Backend (Render or Railway):** Deploy `supportiq/backend` using `backend/Dockerfile` or `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Attach a persistent disk volume for `CHROMA_PERSIST_DIRECTORY` and `UPLOAD_STORAGE_DIRECTORY`. Set `COOKIE_SECURE=true` over HTTPS.
-- **Database (Managed PostgreSQL / Supabase):** Use the Supabase project connection URI for `DATABASE_URL` and run `alembic upgrade head`. Row-Level Security (RLS) is enabled across all `public` tables to prevent unauthorized PostgREST Data API access.
+- **Frontend (Vercel):** Deploy `supportiq/frontend` to Vercel and set `NEXT_PUBLIC_API_URL` in **Project Settings → Environment Variables** (Production & Preview) to your deployed FastAPI backend URL (no trailing slash), then redeploy.
+- **Backend (Vercel FastAPI, Render, or Railway):**
+  - **Vercel FastAPI:** Deploy `supportiq/backend` as a Vercel project (`framework: fastapi`). `supportiq/backend/app/config.py` automatically uses `/tmp/chroma_db` and `/tmp/uploads` on Vercel, and `backend/.python-version` pins `3.12`. Set `APP_ENV=production`, `COOKIE_SECURE=true`, `FRONTEND_URL`, `BACKEND_URL`, `CORS_ORIGINS`, `CORS_ORIGIN_REGEX=https://.*\.vercel\.app`, `JWT_SECRET_KEY`, `DATABASE_URL` (Supabase Pooler URI), `OPENAI_API_KEY` (or `ANTHROPIC_API_KEY`), and `SMTP_*` variables (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`).
+  - **Render / Railway:** Deploy `supportiq/backend` using `render.yaml`, `backend/Dockerfile`, or `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Attach a persistent disk volume for `CHROMA_PERSIST_DIRECTORY` and `UPLOAD_STORAGE_DIRECTORY`.
+- **Database (Managed PostgreSQL / Supabase):** Use the Supabase Pooler connection URI for `DATABASE_URL` and run `alembic upgrade head`. Row-Level Security (RLS) is enabled across all `public` tables to prevent unauthorized PostgREST Data API access.
