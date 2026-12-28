@@ -33,8 +33,11 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:3000"
     CORS_ORIGIN_REGEX: str = ""
 
-    # Database
+    # Database (accepts DATABASE_URL or Vercel Storage/Supabase POSTGRES_URL fallbacks)
     DATABASE_URL: str = ""
+    POSTGRES_URL: str = ""
+    POSTGRES_URL_NON_POOLING: str = ""
+    SUPABASE_DB_URL: str = ""
 
     # JWT & Session Security
     JWT_SECRET_KEY: str = ""
@@ -107,12 +110,25 @@ class Settings(BaseSettings):
     def max_upload_size_bytes(self) -> int:
         return self.MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
+    @property
+    def resolved_database_url(self) -> str:
+        for candidate in (
+            self.DATABASE_URL,
+            self.POSTGRES_URL,
+            self.POSTGRES_URL_NON_POOLING,
+            self.SUPABASE_DB_URL,
+        ):
+            if candidate and candidate.strip():
+                return candidate.strip()
+        return ""
+
     def require_database_url(self) -> str:
-        if not self.DATABASE_URL.strip():
+        url = self.resolved_database_url
+        if not url:
             raise ConfigurationError(
-                "DATABASE_URL is not configured. Set a valid PostgreSQL connection string in .env."
+                "DATABASE_URL is not configured. Set DATABASE_URL (or connect Postgres/Supabase in Vercel so POSTGRES_URL is set) and redeploy."
             )
-        return self.DATABASE_URL.strip()
+        return url
 
     def require_jwt_secret(self) -> str:
         secret = self.JWT_SECRET_KEY.strip()

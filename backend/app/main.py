@@ -55,7 +55,7 @@ def create_app() -> FastAPI:
             "status": "ok",
             "service": "SupportIQ API",
             "configured": {
-                "database": bool(cfg.DATABASE_URL.strip()),
+                "database": bool(cfg.resolved_database_url),
                 "jwt": len(cfg.JWT_SECRET_KEY.strip()) >= 32,
                 "smtp": smtp_ok,
                 "llm": llm_ok,

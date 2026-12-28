@@ -1,6 +1,7 @@
 """SQLAlchemy engine and session management."""
 
 from collections.abc import Generator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -21,13 +22,24 @@ def _normalize_db_url(raw_url: str) -> str:
         raw_url = "postgresql://" + raw_url[len("postgres://") :]
     if raw_url.startswith("postgresql://") and "+psycopg" not in raw_url:
         raw_url = raw_url.replace("postgresql://", "postgresql+psycopg://", 1)
-    # Cloud Postgres hosts (Supabase / Render) require TLS
-    if (
-        ("supabase.co" in raw_url or "supabase.com" in raw_url or "render.com" in raw_url)
-        and "sslmode=" not in raw_url
-    ):
-        sep = "&" if "?" in raw_url else "?"
-        raw_url = f"{raw_url}{sep}sslmode=require"
+
+    if raw_url.startswith("postgresql+psycopg://"):
+        parts = urlsplit(raw_url)
+        # Strip non-libpq query params injected by Vercel/Supabase/Prisma (e.g. supa, pgbouncer)
+        filtered_qs = [
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if k.lower() not in {"supa", "pgbouncer"}
+        ]
+        # Cloud Postgres hosts (Supabase / Render / Neon) require TLS
+        if (
+            "supabase.co" in raw_url
+            or "supabase.com" in raw_url
+            or "render.com" in raw_url
+            or "neon.tech" in raw_url
+        ) and not any(k.lower() == "sslmode" for k, _ in filtered_qs):
+            filtered_qs.append(("sslmode", "require"))
+        raw_url = urlunsplit(parts._replace(query=urlencode(filtered_qs)))
     return raw_url
 
 

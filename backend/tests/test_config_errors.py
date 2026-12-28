@@ -3,6 +3,7 @@
 import pytest
 
 from app.config import ConfigurationError, get_settings
+from app.database.session import _normalize_db_url
 from app.rag.llm_client import get_llm_client, set_llm_client
 from app.services.email_service import email_service
 
@@ -29,3 +30,18 @@ def test_missing_credentials_raise_clear_configuration_errors(monkeypatch: pytes
     get_settings.cache_clear()
     with pytest.raises(ConfigurationError, match="SMTP_HOST"):
         email_service.send_email("user@example.com", "Subject", "Body", "<p>Body</p>")
+
+
+def test_postgres_url_fallback_and_normalization(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv(
+        "POSTGRES_URL",
+        "postgres://user:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?supa=base-pooler.x&pgbouncer=true",
+    )
+    get_settings.cache_clear()
+    raw = get_settings().require_database_url()
+    normalized = _normalize_db_url(raw)
+    assert normalized.startswith("postgresql+psycopg://")
+    assert "supa=" not in normalized
+    assert "pgbouncer=" not in normalized
+    assert "sslmode=require" in normalized
