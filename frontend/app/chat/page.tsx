@@ -290,7 +290,7 @@ function ChatWorkspace() {
               type="button"
               onClick={() => {
                 setTicketIssue(
-                  messages.findLast((m) => m.sender === "user")?.content.slice(0, 140) || ""
+                  [...messages].reverse().find((m) => m.sender === "user")?.content.slice(0, 140) || ""
                 );
                 setEscalateOpen(true);
               }}
@@ -441,7 +441,7 @@ function ChatWorkspace() {
                 type="button"
                 onClick={() => {
                   setTicketIssue(
-                    messages.findLast((m) => m.sender === "user")?.content.slice(0, 140) ||
+                    [...messages].reverse().find((m) => m.sender === "user")?.content.slice(0, 140) ||
                       "Customer requested human assistance"
                   );
                   setEscalateOpen(true);

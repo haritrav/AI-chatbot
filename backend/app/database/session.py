@@ -21,6 +21,13 @@ def _normalize_db_url(raw_url: str) -> str:
         raw_url = "postgresql://" + raw_url[len("postgres://") :]
     if raw_url.startswith("postgresql://") and "+psycopg" not in raw_url:
         raw_url = raw_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    # Cloud Postgres hosts (Supabase / Render) require TLS
+    if (
+        ("supabase.co" in raw_url or "supabase.com" in raw_url or "render.com" in raw_url)
+        and "sslmode=" not in raw_url
+    ):
+        sep = "&" if "?" in raw_url else "?"
+        raw_url = f"{raw_url}{sep}sslmode=require"
     return raw_url
 
 
