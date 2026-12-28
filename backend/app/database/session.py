@@ -39,6 +39,9 @@ def get_engine():
         connect_args = {}
         if db_url.startswith("sqlite"):
             connect_args = {"check_same_thread": False}
+        elif ":6543" in db_url:
+            # Supabase / PgBouncer transaction pooling requires disabling server-side prepared statements in psycopg3
+            connect_args = {"prepare_threshold": None}
         engine_kwargs: dict = {
             "pool_pre_ping": True,
             "connect_args": connect_args,
