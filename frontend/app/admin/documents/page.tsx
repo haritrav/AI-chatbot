@@ -38,6 +38,7 @@ export default function AdminDocumentsPage() {
   // Preview modal
   const [previewDoc, setPreviewDoc] = useState<KnowledgeDocument | null>(null);
   const [seedingSamples, setSeedingSamples] = useState(false);
+  const [busyDocId, setBusyDocId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
@@ -134,10 +135,19 @@ export default function AdminDocumentsPage() {
       const seeded = await apiRequest<KnowledgeDocument[]>("/api/documents/seed-samples", {
         method: "POST",
       });
-      setBanner({
-        type: "success",
-        text: `Loaded and indexed ${seeded.length} official sample policy documents.`,
-      });
+      const failedCount = seeded.filter((d) => d.processing_status !== "indexed").length;
+      if (failedCount === 0) {
+        setBanner({
+          type: "success",
+          text: `Loaded and indexed ${seeded.length} official sample policy documents.`,
+        });
+      } else {
+        const firstErr = seeded.find((d) => d.error_message)?.error_message || "Check OPENAI_API_KEY configuration.";
+        setBanner({
+          type: "error",
+          text: `Loaded ${seeded.length} sample documents, but ${failedCount} failed indexing: ${firstErr}`,
+        });
+      }
       await loadDocuments(search);
     } catch (err) {
       setBanner({
@@ -150,26 +160,40 @@ export default function AdminDocumentsPage() {
   }
 
   async function handleReprocess(id: string) {
+    if (busyDocId) return;
+    setBusyDocId(id);
     setBanner(null);
     try {
       const updated = await apiRequest<KnowledgeDocument>(`/api/documents/${id}/reprocess`, {
         method: "POST",
       });
-      setBanner({
-        type: "success",
-        text: `Reprocessed '${updated.title}' (v${updated.version}, ${updated.chunk_count} chunks).`,
-      });
+      if (updated.processing_status === "indexed") {
+        setBanner({
+          type: "success",
+          text: `Reprocessed '${updated.title}' (v${updated.version}, ${updated.chunk_count} chunks).`,
+        });
+      } else {
+        setBanner({
+          type: "error",
+          text: `Reprocessing '${updated.title}' failed: ${updated.error_message || "Indexing did not complete."}`,
+        });
+      }
       await loadDocuments(search);
     } catch (err) {
       setBanner({
         type: "error",
         text: err instanceof ApiError ? err.message : "Failed to reprocess document.",
       });
+      await loadDocuments(search);
+    } finally {
+      setBusyDocId(null);
     }
   }
 
   async function handleDelete(id: string) {
+    if (busyDocId) return;
     if (!window.confirm("Delete this document and all its vector embeddings?")) return;
+    setBusyDocId(id);
     setBanner(null);
     try {
       await apiRequest(`/api/documents/${id}`, { method: "DELETE" });
@@ -180,6 +204,9 @@ export default function AdminDocumentsPage() {
         type: "error",
         text: err instanceof ApiError ? err.message : "Failed to delete document.",
       });
+      await loadDocuments(search);
+    } finally {
+      setBusyDocId(null);
     }
   }
 
@@ -497,33 +524,37 @@ export default function AdminDocumentsPage() {
                             <button
                               type="button"
                               onClick={() => handleView(d.id)}
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                              disabled={busyDocId === d.id}
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                               title="View"
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
+                              disabled={busyDocId === d.id}
                               onClick={() => {
                                 setReplaceTargetId(d.id);
                                 replaceInputRef.current?.click();
                               }}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                             >
                               Replace
                             </button>
                             <button
                               type="button"
+                              disabled={busyDocId === d.id}
                               onClick={() => handleReprocess(d.id)}
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
                               title="Reprocess"
                             >
-                              <RefreshCw className="h-3.5 w-3.5" />
+                              <RefreshCw className={`h-3.5 w-3.5 ${busyDocId === d.id ? "animate-spin" : ""}`} />
                             </button>
                             <button
                               type="button"
+                              disabled={busyDocId === d.id}
                               onClick={() => handleDelete(d.id)}
-                              className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
+                              className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                               title="Delete"
                             >
                               <Trash2 className="h-3.5 w-3.5" />

@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import ObjectDeletedError, StaleDataError
 
 from app.config import get_settings
 from app.models.entities import AuditLog, Document, DocumentChunkRecord, User
@@ -87,7 +88,7 @@ class DocumentService:
             ) from exc
         db.refresh(doc)
 
-        self._index_document(db, doc)
+        doc = self._index_document(db, doc)
 
         record_audit_log(
             db,
@@ -153,12 +154,29 @@ class DocumentService:
             db.commit()
             db.refresh(doc)
             return doc
+        except (ObjectDeletedError, StaleDataError) as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document was deleted while processing.",
+            ) from exc
         except Exception as exc:
-            doc.processing_status = "failed"
-            doc.error_message = str(exc)[:500]
-            db.commit()
-            db.refresh(doc)
-            return doc
+            return self._mark_document_failed(db, doc, exc)
+
+    def _mark_document_failed(self, db: Session, doc: Document, exc: Exception) -> Document:
+        doc_id = doc.id
+        db.rollback()
+        fresh_doc = db.get(Document, doc_id)
+        if not fresh_doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document was deleted while processing.",
+            )
+        fresh_doc.processing_status = "failed"
+        fresh_doc.error_message = str(exc)[:500]
+        db.commit()
+        db.refresh(fresh_doc)
+        return fresh_doc
 
     def replace_document(
         self,
@@ -198,12 +216,16 @@ class DocumentService:
             doc.title = title.strip()
         if source_url is not None:
             doc.source_url = source_url.strip() or None
-        db.commit()
+        try:
+            db.commit()
+        except (ObjectDeletedError, StaleDataError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.") from exc
 
         if old_path.exists() and old_path != new_path:
             old_path.unlink(missing_ok=True)
 
-        self._index_document(db, doc)
+        doc = self._index_document(db, doc)
 
         record_audit_log(
             db,
@@ -262,11 +284,15 @@ class DocumentService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Source file is missing from storage. Please upload or replace the file.",
                 )
-            self._reprocess_from_stored_chunks(db, doc, stored_chunks)
+            doc = self._reprocess_from_stored_chunks(db, doc, stored_chunks)
         else:
             doc.version += 1
-            db.commit()
-            self._index_document(db, doc)
+            try:
+                db.commit()
+            except (ObjectDeletedError, StaleDataError) as exc:
+                db.rollback()
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.") from exc
+            doc = self._index_document(db, doc)
 
         record_audit_log(
             db,
@@ -314,12 +340,14 @@ class DocumentService:
             db.commit()
             db.refresh(doc)
             return doc
+        except (ObjectDeletedError, StaleDataError) as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document was deleted while processing.",
+            ) from exc
         except Exception as exc:
-            doc.processing_status = "failed"
-            doc.error_message = str(exc)[:500]
-            db.commit()
-            db.refresh(doc)
-            return doc
+            return self._mark_document_failed(db, doc, exc)
 
     def delete_document(
         self,
@@ -342,7 +370,14 @@ class DocumentService:
 
         title = doc.title
         db.delete(doc)
-        db.commit()
+        try:
+            db.commit()
+        except (ObjectDeletedError, StaleDataError) as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found.",
+            ) from exc
 
         record_audit_log(
             db,

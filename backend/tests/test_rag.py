@@ -193,6 +193,12 @@ def test_admin_csv_upload_and_chat_retrieval(
     assert reproc.json()["processing_status"] == "indexed"
     assert reproc.json()["chunk_count"] >= 1
 
+    # Concurrent deletion / missing document returns clean 404 instead of ObjectDeletedError 500
+    deleted = client.delete(f"/api/documents/{doc['id']}", headers=admin_headers)
+    assert deleted.status_code == 200
+    assert client.post(f"/api/documents/{doc['id']}/reprocess", headers=admin_headers).status_code == 404
+    assert client.delete(f"/api/documents/{doc['id']}", headers=admin_headers).status_code == 404
+
 
 def test_seed_sample_documents_endpoint(
     client: TestClient,
