@@ -14,6 +14,7 @@ let inMemoryCsrfToken: string | null =
   typeof window !== "undefined" ? window.sessionStorage.getItem(CSRF_STORAGE_KEY) : null;
 
 let refreshPromise: Promise<boolean> | null = null;
+let csrfPromise: Promise<string | null> | null = null;
 const inFlightRequests = new Map<string, Promise<unknown>>();
 let authExpiredListener: (() => void) | null = null;
 
@@ -108,6 +109,42 @@ function notifyAuthExpired() {
   }
 }
 
+async function ensureCsrfToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh) {
+    const existing = getCookie("supportiq_csrf_token") || inMemoryCsrfToken;
+    if (existing) {
+      return existing;
+    }
+  }
+  if (csrfPromise) {
+    return csrfPromise;
+  }
+
+  csrfPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/csrf`, {
+        method: "GET",
+        credentials: "include",
+      });
+      if (!res.ok) {
+        return null;
+      }
+      const data = (await res.json()) as { csrf_token?: string };
+      const token = data.csrf_token || res.headers.get("X-CSRF-Token") || null;
+      if (token) {
+        setAuthTokens(inMemoryAccessToken, token);
+      }
+      return token;
+    } catch {
+      return null;
+    } finally {
+      csrfPromise = null;
+    }
+  })();
+
+  return csrfPromise;
+}
+
 async function tryRefreshSession(): Promise<boolean> {
   if (refreshPromise) {
     return refreshPromise;
@@ -115,14 +152,23 @@ async function tryRefreshSession(): Promise<boolean> {
 
   refreshPromise = (async () => {
     try {
-      const csrf = getCookie("supportiq_csrf_token") || inMemoryCsrfToken;
-      const headers: Record<string, string> = {};
-      if (csrf) headers["X-CSRF-Token"] = csrf;
-      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-        method: "POST",
-        credentials: "include",
-        headers,
-      });
+      const csrf = await ensureCsrfToken();
+      const sendRefresh = (token: string | null) => {
+        const headers: Record<string, string> = {};
+        if (token) headers["X-CSRF-Token"] = token;
+        return fetch(`${API_BASE}/api/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers,
+        });
+      };
+      let res = await sendRefresh(csrf);
+      if (res.status === 403) {
+        const freshCsrf = await ensureCsrfToken(true);
+        if (freshCsrf) {
+          res = await sendRefresh(freshCsrf);
+        }
+      }
       if (!res.ok) {
         return false;
       }
@@ -177,7 +223,15 @@ export async function apiRequest<T>(
     return inFlightRequests.get(effectiveKey) as Promise<T>;
   }
 
-  const execute = async (): Promise<T> => {
+  const execute = async (csrfRetried = false): Promise<T> => {
+    if (
+      !["GET", "HEAD", "OPTIONS"].includes(method) &&
+      !inMemoryAccessToken &&
+      !getCookie("supportiq_csrf_token") &&
+      !inMemoryCsrfToken
+    ) {
+      await ensureCsrfToken();
+    }
     const headers = buildAuthHeaders(method, rest.body, customHeaders);
     const controller = !rest.signal ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -204,6 +258,11 @@ export async function apiRequest<T>(
       if (timer) clearTimeout(timer);
     }
 
+    const headerCsrf = res.headers.get("X-CSRF-Token");
+    if (headerCsrf) {
+      setAuthTokens(inMemoryAccessToken, headerCsrf);
+    }
+
     if (res.status === 401 && !skipAuthRefresh && path !== "/api/auth/login") {
       const refreshed = await tryRefreshSession();
       if (refreshed) {
@@ -213,7 +272,19 @@ export async function apiRequest<T>(
     }
 
     if (!res.ok) {
-      throw await parseError(res);
+      const apiErr = await parseError(res);
+      if (
+        res.status === 403 &&
+        !csrfRetried &&
+        !["GET", "HEAD", "OPTIONS"].includes(method) &&
+        apiErr.message.toLowerCase().includes("csrf")
+      ) {
+        const freshCsrf = await ensureCsrfToken(true);
+        if (freshCsrf) {
+          return execute(true);
+        }
+      }
+      throw apiErr;
     }
 
     if (res.status === 204) {
@@ -286,7 +357,25 @@ export async function uploadWithProgress<T>(
       xhr.send(formData);
     });
 
+  if (!inMemoryAccessToken && !inMemoryCsrfToken && !getCookie("supportiq_csrf_token")) {
+    await ensureCsrfToken();
+  }
+
   let response = await attemptUpload();
+
+  if (response.status === 403) {
+    try {
+      const parsed = JSON.parse(response.bodyText) as { detail?: string };
+      if ((parsed.detail || "").toLowerCase().includes("csrf")) {
+        const freshCsrf = await ensureCsrfToken(true);
+        if (freshCsrf) {
+          response = await attemptUpload();
+        }
+      }
+    } catch {
+      // Ignore parse failures and fall through to standard error handling
+    }
+  }
 
   if (response.status === 401 && !skipAuthRefresh) {
     const refreshed = await tryRefreshSession();

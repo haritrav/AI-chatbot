@@ -1,6 +1,7 @@
 """Authentication API endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+import secrets
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -248,6 +249,35 @@ def reset_password(
     )
 
 
+@router.get("/csrf")
+def get_csrf_token(request: Request, response: Response):
+    """Issue or return the double-submit CSRF token for authorized CORS frontend origins."""
+    settings = get_settings()
+    token = request.cookies.get(CSRF_COOKIE_NAME)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        secure = settings.COOKIE_SECURE
+        samesite = "none" if secure else "lax"
+        response.set_cookie(
+            key=CSRF_COOKIE_NAME,
+            value=token,
+            httponly=False,
+            secure=secure,
+            samesite=samesite,
+            max_age=settings.REFRESH_TOKEN_REMEMBER_DAYS * 86400,
+            path="/",
+        )
+    response.headers["X-CSRF-Token"] = token
+    return {"csrf_token": token}
+
+
 @router.get("/me", response_model=UserOut)
-def get_me(current_user: User = Depends(get_current_user)):
+def get_me(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+):
+    csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+    if csrf_cookie:
+        response.headers["X-CSRF-Token"] = csrf_cookie
     return UserOut.model_validate(current_user)

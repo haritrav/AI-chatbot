@@ -185,3 +185,40 @@ def test_password_reset_and_logout_revocation(client: TestClient, sent_emails: l
     assert logout_res.status_code == 200
     refresh_after_logout = client.post("/api/auth/refresh", headers={"X-CSRF-Token": new_csrf})
     assert refresh_after_logout.status_code == 401
+
+
+def test_cross_origin_csrf_hydration_and_enforcement(client: TestClient, sent_emails: list[dict]):
+    client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "CSRF User",
+            "email": "csrfuser@example.com",
+            "password": "StrongPassword!123",
+            "confirm_password": "StrongPassword!123",
+            "accept_terms": True,
+        },
+    )
+    client.post("/api/auth/verify-email", json={"token": sent_emails[-1]["token"]})
+    login = client.post(
+        "/api/auth/login",
+        json={"email": "csrfuser@example.com", "password": "StrongPassword!123"},
+    )
+    assert login.status_code == 200
+
+    # Cookie-only /api/me exposes X-CSRF-Token and /api/auth/csrf returns the matching token
+    me_res = client.get("/api/auth/me")
+    assert me_res.status_code == 200
+    csrf_res = client.get("/api/auth/csrf")
+    assert csrf_res.status_code == 200
+    fetched_csrf = csrf_res.json()["csrf_token"]
+    assert fetched_csrf
+    assert me_res.headers.get("X-CSRF-Token") == fetched_csrf
+
+    # Cookie-authenticated POST without X-CSRF-Token is rejected
+    bad_refresh = client.post("/api/auth/refresh")
+    assert bad_refresh.status_code == 403
+    assert "CSRF" in bad_refresh.json()["detail"]
+
+    # Cookie-authenticated POST with fetched X-CSRF-Token succeeds
+    good_refresh = client.post("/api/auth/refresh", headers={"X-CSRF-Token": fetched_csrf})
+    assert good_refresh.status_code == 200
