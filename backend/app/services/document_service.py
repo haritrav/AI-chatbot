@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -75,7 +76,15 @@ class DocumentService:
             version=1,
         )
         db.add(doc)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            stored_path.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Document record rejected by database schema constraints.",
+            ) from exc
         db.refresh(doc)
 
         self._index_document(db, doc)

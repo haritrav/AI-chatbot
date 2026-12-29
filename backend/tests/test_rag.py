@@ -146,6 +146,40 @@ def test_json_dataset_loading_and_chunking(tmp_path: Path):
     assert "PayPal" in sections[0].text
 
 
+def test_admin_csv_upload_and_chat_retrieval(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    customer_headers: dict[str, str],
+):
+    csv_bytes = (
+        b"question,answer\n"
+        b'"How can I track my order?","Log into your account and open Order History to track your shipment."\n'
+        b'"What is your return policy?","Returns are accepted within 30 days of purchase for a full refund."\n'
+    )
+    upload = client.post(
+        "/api/documents/upload",
+        headers=admin_headers,
+        data={"title": "dataset"},
+        files={"file": ("dataset.csv", csv_bytes, "text/csv")},
+    )
+    assert upload.status_code == 201
+    doc = upload.json()
+    assert doc["file_type"] == "csv"
+    assert doc["processing_status"] == "indexed"
+    assert doc["chunk_count"] >= 1
+
+    chat = client.post(
+        "/api/chat",
+        headers=customer_headers,
+        json={"message": "How can I track my order?"},
+    )
+    assert chat.status_code == 200
+    body = chat.json()
+    assert body["guardrail_status"] == "passed"
+    assert len(body["citations"]) >= 1
+    assert body["citations"][0]["title"] == "dataset"
+
+
 def test_seed_sample_documents_endpoint(
     client: TestClient,
     admin_headers: dict[str, str],

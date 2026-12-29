@@ -71,7 +71,7 @@ function buildNetworkError(): ApiError {
     );
   }
   return new ApiError(
-    `Unable to reach the SupportIQ backend at ${API_BASE}. Check that the FastAPI server is running and CORS_ORIGINS allows this site.`,
+    `Unable to reach the SupportIQ backend at ${API_BASE}. Check that the FastAPI server is running, CORS_ORIGINS allows this site, and the request did not fail on the server.`,
     0,
     "NETWORK_ERROR"
   );

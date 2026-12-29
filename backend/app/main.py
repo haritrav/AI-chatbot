@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import ConfigurationError, get_settings
 from app.routes import admin, auth, chat, contact, documents, tickets, users
@@ -23,6 +24,17 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    @app.middleware("http")
+    async def catch_unhandled_errors_with_cors(request: Request, call_next):
+        """Convert unexpected exceptions inside CORSMiddleware so browsers still receive CORS headers."""
+        try:
+            return await call_next(request)
+        except Exception as exc:
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"detail": f"Internal server error: {type(exc).__name__}"},
+            )
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list,
@@ -37,6 +49,16 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"detail": str(exc), "error_code": "CONFIGURATION_REQUIRED"},
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error_handler(_: Request, exc: SQLAlchemyError):
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "detail": f"Database operation failed: {type(exc).__name__}",
+                "error_code": "DATABASE_ERROR",
+            },
         )
 
     @app.get("/api/health", tags=["Health"])

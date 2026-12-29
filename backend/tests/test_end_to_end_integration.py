@@ -243,3 +243,22 @@ def test_full_end_to_end_customer_and_admin_workflow(
     del_doc = client.delete(f"/api/documents/{doc['id']}", headers=admin_headers)
     assert del_doc.status_code == 200
     assert client.get("/api/documents", headers=admin_headers).json() == []
+
+
+def test_unhandled_error_preserves_cors_headers():
+    from app.main import create_app
+
+    app = create_app()
+
+    @app.get("/api/__test_error")
+    def _boom():
+        raise RuntimeError("Simulated unhandled failure")
+
+    err_client = TestClient(app, raise_server_exceptions=False)
+    res = err_client.get(
+        "/api/__test_error",
+        headers={"Origin": "http://localhost:3000"},
+    )
+    assert res.status_code == 500
+    assert res.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert "Internal server error" in res.json()["detail"]
