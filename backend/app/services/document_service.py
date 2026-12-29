@@ -288,13 +288,7 @@ class DocumentService:
                 return "\n\n".join(r.text for r in rows)[:max_chars]
         return ""
 
-    def seed_sample_documents(
-        self,
-        db: Session,
-        *,
-        uploaded_by: uuid.UUID | None,
-        ip_address: str | None = None,
-    ) -> list[Document]:
+    def _resolve_sample_dir(self) -> Path:
         candidates = [
             Path(__file__).resolve().parents[1] / "data" / "sample_documents",
             Path(__file__).resolve().parents[3] / "data" / "sample_documents",
@@ -305,6 +299,17 @@ class DocumentService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Sample documents directory is unavailable.",
             )
+        return sample_dir
+
+    def seed_sample_documents(
+        self,
+        db: Session,
+        *,
+        uploaded_by: uuid.UUID | None,
+        ip_address: str | None = None,
+        retry_existing: bool = True,
+    ) -> list[Document]:
+        sample_dir = self._resolve_sample_dir()
 
         seeded: list[Document] = []
         for file_path in sorted(sample_dir.glob("*.txt")):
@@ -312,7 +317,7 @@ class DocumentService:
             file_hash = hashlib.sha256(content).hexdigest()
             existing = db.scalar(select(Document).where(Document.file_hash == file_hash))
             if existing:
-                if existing.processing_status != "indexed":
+                if retry_existing and existing.processing_status != "indexed":
                     self._index_document(db, existing)
                 seeded.append(existing)
                 continue
@@ -329,22 +334,28 @@ class DocumentService:
         return seeded
 
     def ensure_default_knowledge_base(self, db: Session) -> None:
-        """Auto-seed built-in policy & Bitext KB docs once on a fresh production database."""
+        """Auto-seed built-in policy, Bitext & MakTek KB docs in production when missing."""
         settings = get_settings()
         if settings.APP_ENV != "production":
-            return
-        doc_count = db.scalar(select(func.count(Document.id))) or 0
-        if doc_count > 0:
             return
         deleted_before = db.scalar(
             select(func.count(AuditLog.id)).where(AuditLog.action == "document_deleted")
         ) or 0
         if deleted_before > 0:
             return
+        sample_dir = self._resolve_sample_dir()
+        existing_hashes = set(db.scalars(select(Document.file_hash)))
+        sample_hashes = {
+            hashlib.sha256(file_path.read_bytes()).hexdigest()
+            for file_path in sample_dir.glob("*.txt")
+        }
+        if sample_hashes.issubset(existing_hashes):
+            return
         admin_user = db.scalar(select(User).where(User.role == "admin").limit(1))
         self.seed_sample_documents(
             db,
             uploaded_by=admin_user.id if admin_user else None,
+            retry_existing=False,
         )
 
 

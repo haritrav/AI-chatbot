@@ -133,6 +133,19 @@ def test_csv_dataset_loading_and_chunking(tmp_path: Path):
     assert "Orders & Returns" in sections[0].text
 
 
+def test_json_dataset_loading_and_chunking(tmp_path: Path):
+    json_path = tmp_path / "faq_dataset.json"
+    json_path.write_text(
+        '{"question": "What is your return policy?", "answer": "You can return products within 30 days for a full refund."}\n'
+        '{"question": "What payment methods do you accept?", "answer": "We accept major credit cards, debit cards, and PayPal."}\n',
+        encoding="utf-8",
+    )
+    sections = load_document_sections(json_path, "json")
+    assert len(sections) == 1
+    assert "30 days" in sections[0].text
+    assert "PayPal" in sections[0].text
+
+
 def test_seed_sample_documents_endpoint(
     client: TestClient,
     admin_headers: dict[str, str],
@@ -141,7 +154,7 @@ def test_seed_sample_documents_endpoint(
     res = client.post("/api/documents/seed-samples", headers=admin_headers)
     assert res.status_code == 200
     docs = res.json()
-    assert len(docs) >= 14
+    assert len(docs) >= 15
     assert all(d["processing_status"] == "indexed" for d in docs)
 
     chat = client.post(
