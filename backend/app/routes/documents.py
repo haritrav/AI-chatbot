@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import Document, User
 from app.schemas.auth import MessageResponse
-from app.schemas.support import DocumentDetailOut, DocumentOut
+from app.schemas.support import DocumentDetailOut, DocumentOut, DocumentStatusOut
 from app.security.dependencies import get_current_user, require_admin
 from app.security.rate_limit import get_client_ip
 from app.services.document_service import document_service
@@ -33,6 +33,7 @@ async def upload_document(
         db,
         filename=file.filename or "upload.txt",
         content=content,
+        content_type=file.content_type,
         title=title,
         source_url=source_url,
         uploaded_by=admin_user.id,
@@ -57,6 +58,7 @@ async def replace_document(
         document_id=document_id,
         filename=file.filename or "upload.txt",
         content=content,
+        content_type=file.content_type,
         title=title,
         source_url=source_url,
         actor_id=admin_user.id,
@@ -83,6 +85,7 @@ def seed_sample_documents(
 def list_documents(
     q: str | None = None,
     status_filter: str | None = None,
+    file_type: str | None = None,
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -90,11 +93,25 @@ def list_documents(
     stmt = select(Document).order_by(Document.created_at.desc())
     if status_filter:
         stmt = stmt.where(Document.processing_status == status_filter)
+    if file_type:
+        stmt = stmt.where(Document.file_type == file_type.strip().lower())
     docs = list(db.scalars(stmt))
     if q and q.strip():
         needle = q.strip().lower()
         docs = [d for d in docs if needle in d.title.lower() or needle in d.filename.lower()]
     return [DocumentOut.model_validate(d) for d in docs]
+
+
+@router.get("/{document_id}/status", response_model=DocumentStatusOut)
+def get_document_status(
+    document_id: UUID,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    doc = db.get(Document, document_id)
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    return DocumentStatusOut.model_validate(doc)
 
 
 @router.get("/{document_id}", response_model=DocumentDetailOut)
@@ -125,9 +142,8 @@ def download_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     if current_user.role != "admin" and doc.processing_status != "indexed":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-    path = Path(doc.file_path)
-    if path.exists():
-        return FileResponse(path=str(path), filename=doc.filename)
+    if document_service.ensure_source_file(doc):
+        return FileResponse(path=str(Path(doc.file_path)), filename=doc.filename)
     fallback_text = document_service.get_document_preview(doc, max_chars=200000, db=db)
     if fallback_text:
         return Response(

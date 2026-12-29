@@ -34,6 +34,7 @@ class DocumentService:
         *,
         filename: str,
         content: bytes,
+        content_type: str | None = None,
         title: str | None,
         source_url: str | None,
         uploaded_by: uuid.UUID | None,
@@ -42,7 +43,12 @@ class DocumentService:
     ) -> Document:
         settings = get_settings()
         try:
-            file_type = validate_uploaded_file(filename, content, settings.max_upload_size_bytes)
+            file_type = validate_uploaded_file(
+                filename,
+                content,
+                settings.max_upload_size_bytes,
+                content_type=content_type,
+            )
         except DocumentValidationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -71,6 +77,7 @@ class DocumentService:
             file_hash=file_hash,
             file_type=file_type,
             file_size=len(content),
+            file_content=content,
             source_url=source_url.strip() if source_url else None,
             processing_status="processing",
             uploaded_by=uploaded_by,
@@ -118,6 +125,9 @@ class DocumentService:
                 upload_version=doc.version,
                 chunk_size=settings.CHUNK_SIZE,
                 chunk_overlap=settings.CHUNK_OVERLAP,
+                original_filename=doc.filename,
+                file_type=doc.file_type,
+                upload_date=doc.created_at.isoformat() if doc.created_at else "",
             )
             if not chunks:
                 raise ValueError("No readable text content could be extracted from this document.")
@@ -185,6 +195,7 @@ class DocumentService:
         document_id: uuid.UUID,
         filename: str,
         content: bytes,
+        content_type: str | None = None,
         title: str | None,
         source_url: str | None,
         actor_id: uuid.UUID,
@@ -195,7 +206,12 @@ class DocumentService:
         if not doc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
         try:
-            file_type = validate_uploaded_file(filename, content, settings.max_upload_size_bytes)
+            file_type = validate_uploaded_file(
+                filename,
+                content,
+                settings.max_upload_size_bytes,
+                content_type=content_type,
+            )
         except DocumentValidationError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -211,6 +227,7 @@ class DocumentService:
         doc.file_hash = hashlib.sha256(content).hexdigest()
         doc.file_type = file_type
         doc.file_size = len(content)
+        doc.file_content = content
         doc.version += 1
         if title:
             doc.title = title.strip()
@@ -237,6 +254,17 @@ class DocumentService:
             ip_address=ip_address,
         )
         return doc
+
+    def ensure_source_file(self, doc: Document) -> bool:
+        """Ensure original file exists on local storage by restoring persisted DB bytes or bundled files."""
+        target = Path(doc.file_path)
+        if target.exists():
+            return True
+        if doc.file_content:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(doc.file_content)
+            return True
+        return self._restore_bundled_source_if_present(doc)
 
     def _restore_bundled_source_if_present(self, doc: Document) -> bool:
         """Restore bundled repo data/sample files if ephemeral serverless /tmp storage was cleared."""
@@ -271,7 +299,7 @@ class DocumentService:
         doc = db.get(Document, document_id)
         if not doc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-        if not Path(doc.file_path).exists() and not self._restore_bundled_source_if_present(doc):
+        if not self.ensure_source_file(doc):
             stored_chunks = list(
                 db.scalars(
                     select(DocumentChunkRecord)
@@ -390,8 +418,8 @@ class DocumentService:
         )
 
     def get_document_preview(self, doc: Document, max_chars: int = 4000, db: Session | None = None) -> str:
-        path = Path(doc.file_path)
-        if path.exists():
+        if self.ensure_source_file(doc):
+            path = Path(doc.file_path)
             sections = load_document_sections(path, doc.file_type)
             combined = "\n\n".join(
                 f"[{sec.section_heading}]\n{clean_text(sec.text)}" if sec.section_heading else clean_text(sec.text)

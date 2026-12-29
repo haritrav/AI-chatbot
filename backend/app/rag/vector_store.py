@@ -24,6 +24,40 @@ class ChromaVectorStore:
             metadata={"hnsw:space": "cosine"},
         )
 
+    def _recreate_collection(self) -> None:
+        self._client.delete_collection(name=self.collection_name)
+        self._collection = self._client.get_or_create_collection(
+            name=self.collection_name,
+            metadata={"hnsw:space": "cosine"},
+        )
+
+    def _safe_upsert(
+        self,
+        *,
+        ids: list[str],
+        documents: list[str],
+        metadatas: list[dict[str, Any]],
+        embeddings: list[list[float]],
+    ) -> None:
+        try:
+            self._collection.upsert(
+                ids=ids,
+                documents=documents,
+                metadatas=metadatas,
+                embeddings=embeddings,
+            )
+        except Exception as exc:
+            if "dimension" in str(exc).lower():
+                self._recreate_collection()
+                self._collection.upsert(
+                    ids=ids,
+                    documents=documents,
+                    metadatas=metadatas,
+                    embeddings=embeddings,
+                )
+            else:
+                raise
+
     def upsert_chunks(
         self,
         chunks: list[DocumentChunk],
@@ -35,7 +69,7 @@ class ChromaVectorStore:
         if embeddings is None:
             embedder = get_embedding_provider()
             embeddings = embedder.embed_documents(texts)
-        self._collection.upsert(
+        self._safe_upsert(
             ids=[c.chunk_id for c in chunks],
             documents=texts,
             metadatas=[c.metadata for c in chunks],
@@ -86,9 +120,9 @@ class ChromaVectorStore:
         if stale_ids:
             self._collection.delete(ids=stale_ids)
 
-        missing_rows = [r for r in rows if r.id not in existing_ids]
+        missing_rows = [r for r in rows if r.id not in existing_ids and r.embedding]
         if missing_rows:
-            self._collection.upsert(
+            self._safe_upsert(
                 ids=[r.id for r in missing_rows],
                 documents=[r.text for r in missing_rows],
                 metadatas=[r.chunk_metadata for r in missing_rows],

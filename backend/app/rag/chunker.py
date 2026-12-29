@@ -65,6 +65,9 @@ def chunk_sections(
     upload_version: int,
     chunk_size: int = 700,
     chunk_overlap: int = 120,
+    original_filename: str | None = None,
+    file_type: str | None = None,
+    upload_date: str | None = None,
 ) -> list[DocumentChunk]:
     """Convert extracted document sections into overlapping chunks with metadata."""
     chunks: list[DocumentChunk] = []
@@ -81,10 +84,16 @@ def chunk_sections(
             metadata = {
                 "document_id": document_id,
                 "document_title": document_title,
+                "document_name": document_title,
+                "original_filename": original_filename or "",
+                "file_type": file_type or "",
                 "source_url": source_url or "",
+                "source": source_url or original_filename or document_title,
                 "section_heading": sec.section_heading or "General",
                 "page_number": sec.page_number if sec.page_number is not None else -1,
+                "row_number": sec.row_number if sec.row_number is not None else -1,
                 "chunk_id": chunk_id,
+                "upload_date": upload_date or "",
                 "upload_version": upload_version,
             }
             chunks.append(DocumentChunk(chunk_id=chunk_id, text=piece, metadata=metadata))

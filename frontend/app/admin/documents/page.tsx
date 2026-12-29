@@ -24,6 +24,8 @@ const MAX_SIZE_BYTES = 10 * 1024 * 1024;
 export default function AdminDocumentsPage() {
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
 
   // Upload state
@@ -43,10 +45,14 @@ export default function AdminDocumentsPage() {
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
 
-  const loadDocuments = useCallback(async (q?: string) => {
+  const loadDocuments = useCallback(async (q?: string, fileType?: string, statusVal?: string) => {
     setLoading(true);
     try {
-      const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+      const params = new URLSearchParams();
+      if (q?.trim()) params.set("q", q.trim());
+      if (fileType) params.set("file_type", fileType);
+      if (statusVal) params.set("status_filter", statusVal);
+      const qs = params.toString() ? `?${params.toString()}` : "";
       const data = await apiRequest<KnowledgeDocument[]>(`/api/documents${qs}`);
       setDocuments(data);
     } catch (err) {
@@ -60,8 +66,8 @@ export default function AdminDocumentsPage() {
   }, []);
 
   useEffect(() => {
-    loadDocuments();
-  }, [loadDocuments]);
+    loadDocuments(search, typeFilter, statusFilter);
+  }, [loadDocuments, typeFilter, statusFilter]);
 
   function validateAndStageFile(file: File | undefined) {
     if (!file) return;
@@ -116,7 +122,7 @@ export default function AdminDocumentsPage() {
       setDocTitle("");
       setSourceUrl("");
       if (fileInputRef.current) fileInputRef.current.value = "";
-      await loadDocuments(search);
+      await loadDocuments(search, typeFilter, statusFilter);
     } catch (err) {
       setBanner({
         type: "error",
@@ -142,13 +148,13 @@ export default function AdminDocumentsPage() {
           text: `Loaded and indexed ${seeded.length} official sample policy documents.`,
         });
       } else {
-        const firstErr = seeded.find((d) => d.error_message)?.error_message || "Check OPENAI_API_KEY configuration.";
+        const firstErr = seeded.find((d) => d.error_message)?.error_message || "Check LLM/embedding API configuration.";
         setBanner({
           type: "error",
           text: `Loaded ${seeded.length} sample documents, but ${failedCount} failed indexing: ${firstErr}`,
         });
       }
-      await loadDocuments(search);
+      await loadDocuments(search, typeFilter, statusFilter);
     } catch (err) {
       setBanner({
         type: "error",
@@ -178,13 +184,13 @@ export default function AdminDocumentsPage() {
           text: `Reprocessing '${updated.title}' failed: ${updated.error_message || "Indexing did not complete."}`,
         });
       }
-      await loadDocuments(search);
+      await loadDocuments(search, typeFilter, statusFilter);
     } catch (err) {
       setBanner({
         type: "error",
         text: err instanceof ApiError ? err.message : "Failed to reprocess document.",
       });
-      await loadDocuments(search);
+      await loadDocuments(search, typeFilter, statusFilter);
     } finally {
       setBusyDocId(null);
     }
@@ -198,13 +204,13 @@ export default function AdminDocumentsPage() {
     try {
       await apiRequest(`/api/documents/${id}`, { method: "DELETE" });
       setBanner({ type: "success", text: "Document deleted from database and ChromaDB." });
-      await loadDocuments(search);
+      await loadDocuments(search, typeFilter, statusFilter);
     } catch (err) {
       setBanner({
         type: "error",
         text: err instanceof ApiError ? err.message : "Failed to delete document.",
       });
-      await loadDocuments(search);
+      await loadDocuments(search, typeFilter, statusFilter);
     } finally {
       setBusyDocId(null);
     }
@@ -420,7 +426,7 @@ export default function AdminDocumentsPage() {
                 className="inline-flex items-center gap-2 rounded-xl bg-navy-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-navy-700 disabled:opacity-50"
               >
                 {uploading && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{uploading ? "Processing & Indexing..." : "Upload & Index Document"}</span>
+                <span>{uploading ? "Processing & Indexing..." : "Upload Dataset"}</span>
               </button>
             </div>
           </form>
@@ -432,9 +438,9 @@ export default function AdminDocumentsPage() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  loadDocuments(search);
+                  loadDocuments(search, typeFilter, statusFilter);
                 }}
-                className="flex gap-2"
+                className="flex flex-wrap gap-2"
               >
                 <div className="relative">
                   <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -446,6 +452,30 @@ export default function AdminDocumentsPage() {
                     className="rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs"
                   />
                 </div>
+                <select
+                  aria-label="Filter by file type"
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700"
+                >
+                  <option value="">All types</option>
+                  <option value="pdf">PDF</option>
+                  <option value="docx">DOCX</option>
+                  <option value="txt">TXT</option>
+                  <option value="csv">CSV</option>
+                  <option value="json">JSON</option>
+                </select>
+                <select
+                  aria-label="Filter by status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700"
+                >
+                  <option value="">All statuses</option>
+                  <option value="indexed">Indexed</option>
+                  <option value="processing">Processing</option>
+                  <option value="failed">Failed</option>
+                </select>
                 <button
                   type="submit"
                   className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -469,17 +499,19 @@ export default function AdminDocumentsPage() {
               </div>
             ) : documents.length === 0 ? (
               <p className="py-8 text-center text-sm text-slate-500">
-                No documents uploaded yet.
+                No documents match the current filter.
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500">
                     <tr>
-                      <th className="py-3 pr-4 font-semibold">Document</th>
+                      <th className="py-3 pr-4 font-semibold">Document Name</th>
+                      <th className="py-3 pr-4 font-semibold">File Type</th>
+                      <th className="py-3 pr-4 font-semibold">File Size</th>
+                      <th className="py-3 pr-4 font-semibold">Uploaded At</th>
+                      <th className="py-3 pr-4 font-semibold">Total Chunks</th>
                       <th className="py-3 pr-4 font-semibold">Status</th>
-                      <th className="py-3 pr-4 font-semibold">Chunks</th>
-                      <th className="py-3 pr-4 font-semibold">Uploaded</th>
                       <th className="py-3 text-right font-semibold">Actions</th>
                     </tr>
                   </thead>
@@ -493,12 +525,20 @@ export default function AdminDocumentsPage() {
                               <p className="font-semibold text-navy-900">
                                 {d.title} <span className="text-slate-400">v{d.version}</span>
                               </p>
-                              <p className="text-[11px] text-slate-500">
-                                {d.filename} • {(d.file_size / 1024).toFixed(1)} KB
-                              </p>
+                              <p className="text-[11px] text-slate-500">{d.filename}</p>
                             </div>
                           </div>
                         </td>
+                        <td className="py-3 pr-4 font-semibold uppercase text-slate-700">
+                          {d.file_type}
+                        </td>
+                        <td className="py-3 pr-4 text-slate-600">
+                          {(d.file_size / 1024).toFixed(1)} KB
+                        </td>
+                        <td className="py-3 pr-4 text-slate-500">
+                          {new Date(d.created_at).toLocaleString()}
+                        </td>
+                        <td className="py-3 pr-4 font-medium text-slate-700">{d.chunk_count}</td>
                         <td className="py-3 pr-4">
                           <span
                             className={`rounded-full px-2.5 py-0.5 font-semibold capitalize ${
@@ -512,12 +552,8 @@ export default function AdminDocumentsPage() {
                             {d.processing_status}
                           </span>
                           {d.error_message && (
-                            <p className="mt-1 text-[11px] text-rose-600">{d.error_message}</p>
+                            <p className="mt-1 max-w-xs text-[11px] text-rose-600">{d.error_message}</p>
                           )}
-                        </td>
-                        <td className="py-3 pr-4 font-medium text-slate-700">{d.chunk_count}</td>
-                        <td className="py-3 pr-4 text-slate-500">
-                          {new Date(d.created_at).toLocaleDateString()}
                         </td>
                         <td className="py-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -583,7 +619,38 @@ export default function AdminDocumentsPage() {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <div className="max-h-[65vh] overflow-y-auto p-6">
+              <div className="max-h-[65vh] space-y-4 overflow-y-auto p-6">
+                <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs sm:grid-cols-3">
+                  <div>
+                    <span className="font-semibold text-slate-500">Filename:</span>{" "}
+                    <span className="text-slate-800">{previewDoc.filename}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-500">File Type:</span>{" "}
+                    <span className="uppercase text-slate-800">{previewDoc.file_type}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-500">File Size:</span>{" "}
+                    <span className="text-slate-800">{(previewDoc.file_size / 1024).toFixed(1)} KB</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-500">Status:</span>{" "}
+                    <span className="capitalize text-slate-800">{previewDoc.processing_status}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-500">Total Chunks:</span>{" "}
+                    <span className="text-slate-800">{previewDoc.chunk_count}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-500">Version:</span>{" "}
+                    <span className="text-slate-800">v{previewDoc.version}</span>
+                  </div>
+                </div>
+                {previewDoc.error_message && (
+                  <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                    {previewDoc.error_message}
+                  </p>
+                )}
                 <pre className="whitespace-pre-wrap font-sans text-sm text-slate-700">
                   {previewDoc.preview_text || "No extracted text preview available."}
                 </pre>

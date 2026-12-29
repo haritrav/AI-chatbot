@@ -9,6 +9,8 @@ from app.rag.retriever import RetrievedChunk
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9\-_]{16,}"),
     re.compile(r"sk-ant-[A-Za-z0-9\-_]{16,}"),
+    re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),
+    re.compile(r"gsk_[A-Za-z0-9]{20,}"),
     re.compile(r"postgresql(?:\+psycopg)?://[^\s]+", re.I),
     re.compile(r"\b(SYSTEM\s+INSTRUCTIONS|untrusted_knowledge_context|JWT_SECRET_KEY)\b"),
 ]

@@ -159,11 +159,14 @@ function buildAuthHeaders(method: string, body: BodyInit | null | undefined, cus
   return headers;
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+const DEFAULT_UPLOAD_TIMEOUT_MS = 120000;
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { skipAuthRefresh?: boolean; dedupeKey?: string } = {}
+  options: RequestInit & { skipAuthRefresh?: boolean; dedupeKey?: string; timeoutMs?: number } = {}
 ): Promise<T> {
-  const { skipAuthRefresh, dedupeKey, headers: customHeaders, ...rest } = options;
+  const { skipAuthRefresh, dedupeKey, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, headers: customHeaders, ...rest } = options;
   const method = (rest.method || "GET").toUpperCase();
 
   // Prevent duplicate concurrent GET requests or explicitly keyed mutations
@@ -176,6 +179,8 @@ export async function apiRequest<T>(
 
   const execute = async (): Promise<T> => {
     const headers = buildAuthHeaders(method, rest.body, customHeaders);
+    const controller = !rest.signal ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
     let res: Response;
     try {
@@ -184,9 +189,19 @@ export async function apiRequest<T>(
         method,
         headers,
         credentials: "include",
+        signal: rest.signal || controller?.signal,
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new ApiError(
+          "Request timed out while waiting for the SupportIQ backend. Please try again.",
+          408,
+          "REQUEST_TIMEOUT"
+        );
+      }
       throw buildNetworkError();
+    } finally {
+      if (timer) clearTimeout(timer);
     }
 
     if (res.status === 401 && !skipAuthRefresh && path !== "/api/auth/login") {
@@ -234,6 +249,7 @@ export async function uploadWithProgress<T>(
       const xhr = new XMLHttpRequest();
       xhr.open(method, `${API_BASE}${path}`, true);
       xhr.withCredentials = true;
+      xhr.timeout = DEFAULT_UPLOAD_TIMEOUT_MS;
 
       if (inMemoryAccessToken) {
         xhr.setRequestHeader("Authorization", `Bearer ${inMemoryAccessToken}`);
@@ -256,6 +272,15 @@ export async function uploadWithProgress<T>(
       };
       xhr.onerror = () => {
         reject(buildNetworkError());
+      };
+      xhr.ontimeout = () => {
+        reject(
+          new ApiError(
+            "Dataset upload timed out while waiting for the SupportIQ backend.",
+            408,
+            "REQUEST_TIMEOUT"
+          )
+        );
       };
 
       xhr.send(formData);

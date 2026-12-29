@@ -14,6 +14,17 @@ from pypdf import PdfReader
 
 ALLOWED_EXTENSIONS = {"pdf", "txt", "docx", "csv", "json"}
 
+ALLOWED_MIME_TYPES = {
+    "pdf": {"application/pdf", "application/x-pdf"},
+    "txt": {"text/plain", "text/markdown"},
+    "docx": {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/zip",
+    },
+    "csv": {"text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"},
+    "json": {"application/json", "text/json", "text/plain", "application/x-ndjson"},
+}
+
 
 class DocumentValidationError(ValueError):
     """Raised when an uploaded file fails security or format validation."""
@@ -24,6 +35,7 @@ class ExtractedSection:
     text: str
     page_number: int | None = None
     section_heading: str | None = None
+    row_number: int | None = None
 
 
 def sanitize_filename(filename: str) -> str:
@@ -32,8 +44,13 @@ def sanitize_filename(filename: str) -> str:
     return cleaned or "document"
 
 
-def validate_uploaded_file(filename: str, content: bytes, max_bytes: int) -> str:
-    """Validate extension, size, and magic bytes/structure to reject unsafe files."""
+def validate_uploaded_file(
+    filename: str,
+    content: bytes,
+    max_bytes: int,
+    content_type: str | None = None,
+) -> str:
+    """Validate extension, MIME type, size, and magic bytes/structure to reject unsafe files."""
     if not content:
         raise DocumentValidationError("Uploaded file is empty.")
     if len(content) > max_bytes:
@@ -45,6 +62,13 @@ def validate_uploaded_file(filename: str, content: bytes, max_bytes: int) -> str
         raise DocumentValidationError(
             "Unsupported file format. Only PDF, TXT, DOCX, CSV, and JSON documents are supported."
         )
+
+    if content_type:
+        mime = content_type.split(";")[0].strip().lower()
+        if mime and mime != "application/octet-stream" and mime not in ALLOWED_MIME_TYPES[ext]:
+            raise DocumentValidationError(
+                f"MIME type '{mime}' does not match .{ext} file extension."
+            )
 
     if ext == "pdf":
         if not content.lstrip()[:8].startswith(b"%PDF-"):
@@ -67,12 +91,18 @@ def validate_uploaded_file(filename: str, content: bytes, max_bytes: int) -> str
         if b"\x00" in content:
             raise DocumentValidationError(f"Binary content detected in {ext.upper()} upload.")
         try:
-            decoded = content.decode("utf-8")
+            decoded = content.decode("utf-8-sig")
         except UnicodeDecodeError:
             try:
                 decoded = content.decode("latin-1")
             except UnicodeDecodeError as exc:
                 raise DocumentValidationError(f"{ext.upper()} file encoding is not readable.") from exc
+        if ext == "txt" and not decoded.strip():
+            raise DocumentValidationError("TXT file is empty.")
+        if ext == "csv":
+            rows = list(csv.reader(decoded.splitlines()))
+            if len(rows) < 2 or not any(cell.strip() for row in rows[1:] for cell in row):
+                raise DocumentValidationError("Invalid CSV dataset: requires a header row and at least one data row.")
         if ext == "json":
             stripped = decoded.strip()
             if not stripped:
@@ -81,9 +111,11 @@ def validate_uploaded_file(filename: str, content: bytes, max_bytes: int) -> str
                 json.loads(stripped)
             except json.JSONDecodeError:
                 try:
-                    for line in stripped.splitlines():
-                        if line.strip():
-                            json.loads(line)
+                    lines = [line for line in stripped.splitlines() if line.strip()]
+                    if not lines:
+                        raise DocumentValidationError("JSON file is empty.")
+                    for line in lines:
+                        json.loads(line)
                 except json.JSONDecodeError as exc:
                     raise DocumentValidationError("Invalid JSON or JSONL dataset format.") from exc
 
@@ -179,6 +211,35 @@ def extract_txt(file_path: Path) -> list[ExtractedSection]:
     return sections
 
 
+def _flatten_json_value(value: object, prefix: str = "") -> list[str]:
+    lines: list[str] = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if v is None:
+                continue
+            key_label = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, (dict, list)):
+                lines.extend(_flatten_json_value(v, key_label))
+            else:
+                text_val = str(v).strip()
+                if text_val:
+                    lines.append(f"{key_label}: {text_val}")
+    elif isinstance(value, list):
+        if all(not isinstance(item, (dict, list)) for item in value):
+            joined = ", ".join(str(item).strip() for item in value if item is not None and str(item).strip())
+            if joined:
+                lines.append(f"{prefix}: {joined}" if prefix else joined)
+        else:
+            for idx, item in enumerate(value, start=1):
+                item_prefix = f"{prefix}[{idx}]" if prefix else f"Item {idx}"
+                lines.extend(_flatten_json_value(item, item_prefix))
+    else:
+        text_val = str(value or "").strip()
+        if text_val:
+            lines.append(f"{prefix}: {text_val}" if prefix else text_val)
+    return lines
+
+
 def _group_qa_rows(rows: list[dict], fieldnames: list[str] | None = None) -> list[ExtractedSection]:
     keys = fieldnames or (list(rows[0].keys()) if rows else [])
     fields_lower = {str(f).strip().lower(): str(f) for f in keys if f}
@@ -187,8 +248,8 @@ def _group_qa_rows(rows: list[dict], fieldnames: list[str] | None = None) -> lis
     cat_col = next((fields_lower[k] for k in ("category", "topic", "section") if k in fields_lower), None)
     intent_col = next((fields_lower[k] for k in ("intent", "tag", "label") if k in fields_lower), None)
 
-    grouped: dict[str, list[str]] = {}
-    for row in rows:
+    grouped: dict[str, list[tuple[int, str]]] = {}
+    for row_idx, row in enumerate(rows, start=1):
         if not isinstance(row, dict):
             continue
         if q_col and a_col:
@@ -204,13 +265,18 @@ def _group_qa_rows(rows: list[dict], fieldnames: list[str] | None = None) -> lis
             entry = f"Question: {q_val}\nAnswer: {a_val}"
         else:
             heading = "Dataset Records"
-            entry = " | ".join(f"{k}: {str(v or '').strip()}" for k, v in row.items() if str(v or "").strip())
+            flattened = _flatten_json_value(row)
+            entry = " | ".join(flattened)
             if not entry:
                 continue
-        grouped.setdefault(heading, []).append(entry)
+        grouped.setdefault(heading, []).append((row_idx, entry))
 
     return [
-        ExtractedSection(text="\n\n".join(entries), section_heading=heading[:120])
+        ExtractedSection(
+            text="\n\n".join(entry for _, entry in entries),
+            section_heading=heading[:120],
+            row_number=entries[0][0],
+        )
         for heading, entries in grouped.items()
         if entries
     ]
@@ -241,25 +307,52 @@ def extract_json(file_path: Path) -> list[ExtractedSection]:
         return []
 
     rows: list[dict] = []
+    scalar_sections: list[ExtractedSection] = []
     try:
         parsed = json.loads(stripped)
         if isinstance(parsed, list):
-            rows = [r for r in parsed if isinstance(r, dict)]
+            for idx, item in enumerate(parsed, start=1):
+                if isinstance(item, dict):
+                    rows.append(item)
+                else:
+                    flattened = _flatten_json_value(item, f"Record {idx}")
+                    if flattened:
+                        scalar_sections.append(
+                            ExtractedSection(text="\n".join(flattened), section_heading="Dataset Records", row_number=idx)
+                        )
         elif isinstance(parsed, dict):
-            nested = next((v for v in parsed.values() if isinstance(v, list)), None)
-            rows = [r for r in (nested or [parsed]) if isinstance(r, dict)]
+            nested_list = next((v for v in parsed.values() if isinstance(v, list)), None)
+            if nested_list and all(isinstance(r, dict) for r in nested_list):
+                rows = nested_list
+            else:
+                rows = [parsed]
+        else:
+            flattened = _flatten_json_value(parsed)
+            if flattened:
+                scalar_sections.append(
+                    ExtractedSection(text="\n".join(flattened), section_heading="Dataset Records", row_number=1)
+                )
     except json.JSONDecodeError:
-        for line in stripped.splitlines():
+        for line_num, line in enumerate(stripped.splitlines(), start=1):
             line_text = line.strip()
             if not line_text:
                 continue
-            item = json.loads(line_text)
+            try:
+                item = json.loads(line_text)
+            except json.JSONDecodeError as exc:
+                raise DocumentValidationError(f"Malformed JSON on line {line_num}: {exc.msg}") from exc
             if isinstance(item, dict):
                 rows.append(item)
+            else:
+                flattened = _flatten_json_value(item, f"Record {line_num}")
+                if flattened:
+                    scalar_sections.append(
+                        ExtractedSection(text="\n".join(flattened), section_heading="Dataset Records", row_number=line_num)
+                    )
 
-    if not rows:
-        return []
-    return _group_qa_rows(rows)
+    sections = _group_qa_rows(rows) if rows else []
+    sections.extend(scalar_sections)
+    return sections
 
 
 def load_document_sections(file_path: Path, file_type: str) -> list[ExtractedSection]:

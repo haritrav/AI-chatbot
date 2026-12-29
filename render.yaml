@@ -5,7 +5,7 @@ services:
     plan: free
     rootDir: backend
     buildCommand: pip install --upgrade pip && pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     # NOTE: On paid Render plans (Starter+), you can attach a persistent disk at /var/data
     # and point CHROMA_PERSIST_DIRECTORY=/var/data/chroma_db and UPLOAD_STORAGE_DIRECTORY=/var/data/uploads.
@@ -23,9 +23,11 @@ services:
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: LLM_PROVIDER
-        value: openai
+        value: gemini
       - key: EMBEDDING_MODEL
-        value: all-MiniLM-L6-v2
+        value: gemini-embedding-001
+      - key: GEMINI_API_KEY
+        sync: false
       - key: CORS_ORIGIN_REGEX
         value: https://.*\.vercel\.app
       - key: FRONTEND_URL

@@ -99,6 +99,22 @@ class DocumentDetailOut(DocumentOut):
     preview_text: str | None = None
 
 
+class DocumentStatusOut(BaseModel):
+    id: UUID
+    title: str
+    filename: str
+    file_type: str
+    file_size: int
+    processing_status: str
+    error_message: str | None
+    chunk_count: int
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class TicketCreateRequest(BaseModel):
     conversation_id: UUID | None = None
     category: str = Field(default="general", min_length=2, max_length=60)
