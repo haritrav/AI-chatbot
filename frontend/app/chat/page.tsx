@@ -135,6 +135,7 @@ function ChatWorkspace() {
     try {
       const res = await apiRequest<ChatResponse>("/api/chat", {
         method: "POST",
+        timeoutMs: 60000,
         body: JSON.stringify({
           message: query,
           conversation_id: activeConvId,

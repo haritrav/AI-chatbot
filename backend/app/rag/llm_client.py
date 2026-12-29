@@ -79,6 +79,7 @@ class OpenAILLMClient(BaseLLMClient):
             api_key=api_key,
             base_url=base_url.strip() if base_url and base_url.strip() else None,
             timeout=float(timeout),
+            max_retries=0 if (base_url and "generativelanguage.googleapis.com" in base_url) else 2,
         )
         self.model = model
         self.max_tokens = max_tokens
@@ -112,7 +113,7 @@ class OpenAILLMClient(BaseLLMClient):
                     url,
                     headers=headers,
                     json={**base_payload, "generationConfig": cfg},
-                    timeout=30.0,
+                    timeout=12.0,
                 )
                 last_status = resp.status_code
                 if resp.status_code == 400 and "thinkingConfig" in cfg:
@@ -140,7 +141,7 @@ class OpenAILLMClient(BaseLLMClient):
         global _resolved_gemini_model
 
         initial_candidates: list[str] = []
-        for candidate in (_resolved_gemini_model, self.model, "gemini-2.0-flash", "gemini-flash-latest"):
+        for candidate in (_resolved_gemini_model, self.model):
             if candidate and candidate not in initial_candidates:
                 initial_candidates.append(candidate)
 
@@ -170,37 +171,30 @@ class OpenAILLMClient(BaseLLMClient):
         raise LLMServiceError(f"Gemini API error: {last_err}") from last_err
 
     def generate(self, system_prompt: str, user_prompt: str) -> str:
-        is_gemini = self._is_gemini_endpoint()
-        active_model = (_resolved_gemini_model or self.model) if is_gemini else self.model
+        if self._is_gemini_endpoint():
+            return self._native_gemini_generate(system_prompt, user_prompt)
+
         kwargs: dict = {
-            "model": active_model,
+            "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.2,
-            "max_tokens": max(self.max_tokens, 2048) if is_gemini else self.max_tokens,
+            "max_tokens": self.max_tokens,
         }
-        if is_gemini:
-            kwargs["reasoning_effort"] = "none"
 
         try:
             response = self.client.chat.completions.create(**kwargs)
             content = response.choices[0].message.content
             if not content or not content.strip():
-                if is_gemini:
-                    return self._native_gemini_generate(system_prompt, user_prompt)
                 raise LLMServiceError("LLM returned an empty response.")
             return content.strip()
         except openai.RateLimitError as exc:
-            if is_gemini:
-                return self._native_gemini_generate(system_prompt, user_prompt)
             raise LLMServiceError("AI provider rate limit reached. Please retry shortly.") from exc
         except openai.APITimeoutError as exc:
             raise LLMServiceError("AI provider request timed out.") from exc
         except openai.APIError as exc:
-            if is_gemini:
-                return self._native_gemini_generate(system_prompt, user_prompt)
             raise LLMServiceError(f"AI provider error: {exc}") from exc
 
 

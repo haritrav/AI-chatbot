@@ -75,7 +75,7 @@ def test_missing_credentials_raise_clear_configuration_errors(monkeypatch: pytes
     monkeypatch.setattr(httpx, "get", fake_get)
     monkeypatch.setattr(httpx, "post", fake_post)
     try:
-        answer = gemini_client._native_gemini_generate("sys", "What is return policy?")
+        answer = gemini_client.generate("sys", "What is return policy?")
         assert "30 days" in answer
         assert llm_mod._resolved_gemini_model == "gemini-2.5-flash-lite"
     finally:
