@@ -1,17 +1,17 @@
-"""Persistent ChromaDB vector store wrapper with metadata filtering and document cleanup."""
+"""Persistent ChromaDB vector store wrapper with PostgreSQL hydration for serverless runtimes."""
 
 from pathlib import Path
 from typing import Any
 
 import chromadb
 
-from app.config import get_settings
+from app.config import IS_VERCEL, get_settings
 from app.rag.chunker import DocumentChunk
 from app.rag.embeddings import get_embedding_provider
 
 
 class ChromaVectorStore:
-    """Manages persistent ChromaDB collections for knowledge-base chunks."""
+    """Manages persistent ChromaDB collections with PostgreSQL cold-start hydration."""
 
     def __init__(self, persist_directory: str | None = None, collection_name: str | None = None) -> None:
         settings = get_settings()
@@ -24,12 +24,17 @@ class ChromaVectorStore:
             metadata={"hnsw:space": "cosine"},
         )
 
-    def upsert_chunks(self, chunks: list[DocumentChunk]) -> int:
+    def upsert_chunks(
+        self,
+        chunks: list[DocumentChunk],
+        embeddings: list[list[float]] | None = None,
+    ) -> int:
         if not chunks:
             return 0
-        embedder = get_embedding_provider()
         texts = [c.text for c in chunks]
-        embeddings = embedder.embed_documents(texts)
+        if embeddings is None:
+            embedder = get_embedding_provider()
+            embeddings = embedder.embed_documents(texts)
         self._collection.upsert(
             ids=[c.chunk_id for c in chunks],
             documents=texts,
@@ -41,6 +46,55 @@ class ChromaVectorStore:
     def delete_document(self, document_id: str) -> None:
         self._collection.delete(where={"document_id": document_id})
 
+    def sync_from_database(self) -> None:
+        """Hydrate ephemeral /tmp ChromaDB from PostgreSQL document_chunks on serverless cold starts."""
+        settings = get_settings()
+        if not settings.resolved_database_url:
+            return
+        if self._collection.count() > 0 and not IS_VERCEL:
+            return
+
+        try:
+            from sqlalchemy import select
+            from app.database.session import get_session_factory
+            from app.models.entities import Document, DocumentChunkRecord
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as db:
+                rows = list(
+                    db.scalars(
+                        select(DocumentChunkRecord)
+                        .join(Document, DocumentChunkRecord.document_id == Document.id)
+                        .where(Document.processing_status == "indexed")
+                        .order_by(DocumentChunkRecord.document_id, DocumentChunkRecord.chunk_index)
+                    )
+                )
+        except Exception:
+            return
+
+        if not rows:
+            if IS_VERCEL and self._collection.count() > 0:
+                existing_ids = self._collection.get(include=[]).get("ids", [])
+                if existing_ids:
+                    self._collection.delete(ids=existing_ids)
+            return
+
+        db_ids = {r.id for r in rows}
+        existing_ids = set(self._collection.get(include=[]).get("ids", []))
+
+        stale_ids = list(existing_ids - db_ids)
+        if stale_ids:
+            self._collection.delete(ids=stale_ids)
+
+        missing_rows = [r for r in rows if r.id not in existing_ids]
+        if missing_rows:
+            self._collection.upsert(
+                ids=[r.id for r in missing_rows],
+                documents=[r.text for r in missing_rows],
+                metadatas=[r.chunk_metadata for r in missing_rows],
+                embeddings=[[float(x) for x in r.embedding] for r in missing_rows],
+            )
+
     def query(
         self,
         query_text: str,
@@ -48,6 +102,7 @@ class ChromaVectorStore:
         top_k: int = 4,
         where: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
+        self.sync_from_database()
         count = self._collection.count()
         if count == 0:
             return []

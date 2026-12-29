@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -65,6 +65,20 @@ async def replace_document(
     return DocumentOut.model_validate(doc)
 
 
+@router.post("/seed-samples", response_model=list[DocumentOut])
+def seed_sample_documents(
+    request: Request,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    docs = document_service.seed_sample_documents(
+        db,
+        uploaded_by=admin_user.id,
+        ip_address=get_client_ip(request),
+    )
+    return [DocumentOut.model_validate(d) for d in docs]
+
+
 @router.get("", response_model=list[DocumentOut])
 def list_documents(
     q: str | None = None,
@@ -94,7 +108,7 @@ def get_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     if current_user.role != "admin" and doc.processing_status != "indexed":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-    preview = document_service.get_document_preview(doc)
+    preview = document_service.get_document_preview(doc, db=db)
     base = DocumentOut.model_validate(doc).model_dump()
     return DocumentDetailOut(**base, preview_text=preview)
 
@@ -111,9 +125,16 @@ def download_document(
     if current_user.role != "admin" and doc.processing_status != "indexed":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     path = Path(doc.file_path)
-    if not path.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document file unavailable.")
-    return FileResponse(path=str(path), filename=doc.filename)
+    if path.exists():
+        return FileResponse(path=str(path), filename=doc.filename)
+    fallback_text = document_service.get_document_preview(doc, max_chars=200000, db=db)
+    if fallback_text:
+        return Response(
+            content=fallback_text,
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{Path(doc.filename).stem}.txt"'},
+        )
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document file unavailable.")
 
 
 @router.delete("/{document_id}", response_model=MessageResponse)

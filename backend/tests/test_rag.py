@@ -106,7 +106,38 @@ def test_admin_pdf_upload_retrieval_and_citation_pipeline(
     assert doc_view.status_code == 200
     assert "30 calendar days" in doc_view.json()["preview_text"]
 
-    # Delete document removes chunks from ChromaDB
+    # Simulate ephemeral /tmp ChromaDB wipe on serverless cold start -> auto-hydrates from PostgreSQL
+    store = get_vector_store()
+    store.delete_document(doc["id"])
+    assert store.count() == 0
+    hydrated = retriever.retrieve("How many days do I have to request a refund?")
+    assert len(hydrated) >= 1
+    assert hydrated[0].title == "Refund Policy.pdf"
+
+    # Delete document removes chunks from ChromaDB and PostgreSQL
     deleted = client.delete(f"/api/documents/{doc['id']}", headers=admin_headers)
     assert deleted.status_code == 200
     assert get_vector_store().count() == 0
+
+
+def test_seed_sample_documents_endpoint(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    customer_headers: dict[str, str],
+):
+    res = client.post("/api/documents/seed-samples", headers=admin_headers)
+    assert res.status_code == 200
+    docs = res.json()
+    assert len(docs) == 3
+    assert all(d["processing_status"] == "indexed" for d in docs)
+
+    chat = client.post(
+        "/api/chat",
+        headers=customer_headers,
+        json={"message": "How can I request a refund?"},
+    )
+    assert chat.status_code == 200
+    body = chat.json()
+    assert body["guardrail_status"] == "passed"
+    assert len(body["citations"]) >= 1
+    assert "30 calendar days" in body["assistant_message"]["content"].lower()

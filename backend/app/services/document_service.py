@@ -5,13 +5,14 @@ from pathlib import Path
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models.entities import Document
+from app.models.entities import Document, DocumentChunkRecord
 from app.rag.chunker import chunk_sections
 from app.rag.cleaner import clean_text
+from app.rag.embeddings import get_embedding_provider
 from app.rag.loaders import (
     DocumentValidationError,
     load_document_sections,
@@ -111,9 +112,25 @@ class DocumentService:
             if not chunks:
                 raise ValueError("No readable text content could be extracted from this document.")
 
-            # Always remove stale chunks for this document ID before indexing
+            # Compute embeddings once, store durably in PostgreSQL, and index in ChromaDB
+            embedder = get_embedding_provider()
+            embeddings = embedder.embed_documents([c.text for c in chunks])
+
             vector_store.delete_document(str(doc.id))
-            inserted = vector_store.upsert_chunks(chunks)
+            inserted = vector_store.upsert_chunks(chunks, embeddings=embeddings)
+
+            db.execute(delete(DocumentChunkRecord).where(DocumentChunkRecord.document_id == doc.id))
+            for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
+                db.add(
+                    DocumentChunkRecord(
+                        id=chunk.chunk_id,
+                        document_id=doc.id,
+                        chunk_index=idx,
+                        text=chunk.text,
+                        chunk_metadata=chunk.metadata,
+                        embedding=[float(x) for x in emb],
+                    )
+                )
 
             doc.chunk_count = inserted
             doc.processing_status = "indexed"
@@ -248,17 +265,68 @@ class DocumentService:
             ip_address=ip_address,
         )
 
-    def get_document_preview(self, doc: Document, max_chars: int = 4000) -> str:
+    def get_document_preview(self, doc: Document, max_chars: int = 4000, db: Session | None = None) -> str:
         path = Path(doc.file_path)
-        if not path.exists():
-            return ""
-        sections = load_document_sections(path, doc.file_type)
-        combined = "\n\n".join(
-            f"[{sec.section_heading}]\n{clean_text(sec.text)}" if sec.section_heading else clean_text(sec.text)
-            for sec in sections
-            if sec.text.strip()
-        )
-        return combined[:max_chars]
+        if path.exists():
+            sections = load_document_sections(path, doc.file_type)
+            combined = "\n\n".join(
+                f"[{sec.section_heading}]\n{clean_text(sec.text)}" if sec.section_heading else clean_text(sec.text)
+                for sec in sections
+                if sec.text.strip()
+            )
+            return combined[:max_chars]
+
+        if db is not None:
+            rows = list(
+                db.scalars(
+                    select(DocumentChunkRecord)
+                    .where(DocumentChunkRecord.document_id == doc.id)
+                    .order_by(DocumentChunkRecord.chunk_index.asc())
+                )
+            )
+            if rows:
+                return "\n\n".join(r.text for r in rows)[:max_chars]
+        return ""
+
+    def seed_sample_documents(
+        self,
+        db: Session,
+        *,
+        uploaded_by: uuid.UUID,
+        ip_address: str | None = None,
+    ) -> list[Document]:
+        candidates = [
+            Path(__file__).resolve().parents[1] / "data" / "sample_documents",
+            Path(__file__).resolve().parents[3] / "data" / "sample_documents",
+        ]
+        sample_dir = next((p for p in candidates if p.exists()), None)
+        if sample_dir is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Sample documents directory is unavailable.",
+            )
+
+        seeded: list[Document] = []
+        for file_path in sorted(sample_dir.glob("*.txt")):
+            content = file_path.read_bytes()
+            file_hash = hashlib.sha256(content).hexdigest()
+            existing = db.scalar(select(Document).where(Document.file_hash == file_hash))
+            if existing:
+                if existing.processing_status != "indexed":
+                    self._index_document(db, existing)
+                seeded.append(existing)
+                continue
+            doc = self.upload_and_index(
+                db,
+                filename=file_path.name,
+                content=content,
+                title=file_path.stem.replace("_", " ").title(),
+                source_url=None,
+                uploaded_by=uploaded_by,
+                ip_address=ip_address,
+            )
+            seeded.append(doc)
+        return seeded
 
 
 document_service = DocumentService()

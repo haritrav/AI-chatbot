@@ -37,6 +37,7 @@ export default function AdminDocumentsPage() {
 
   // Preview modal
   const [previewDoc, setPreviewDoc] = useState<KnowledgeDocument | null>(null);
+  const [seedingSamples, setSeedingSamples] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
@@ -123,6 +124,28 @@ export default function AdminDocumentsPage() {
     } finally {
       setUploading(false);
       setTimeout(() => setUploadProgress(0), 600);
+    }
+  }
+
+  async function handleSeedSamples() {
+    setSeedingSamples(true);
+    setBanner(null);
+    try {
+      const seeded = await apiRequest<KnowledgeDocument[]>("/api/documents/seed-samples", {
+        method: "POST",
+      });
+      setBanner({
+        type: "success",
+        text: `Loaded and indexed ${seeded.length} official sample policy documents.`,
+      });
+      await loadDocuments(search);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof ApiError ? err.message : "Failed to load sample documents.",
+      });
+    } finally {
+      setSeedingSamples(false);
     }
   }
 
@@ -266,10 +289,23 @@ export default function AdminDocumentsPage() {
             onSubmit={handleUpload}
             className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs"
           >
-            <h2 className="text-base font-bold text-navy-900">Upload Knowledge Document</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Supported formats: PDF, TXT, DOCX (max 10 MB). Duplicate content is automatically blocked.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-navy-900">Upload Knowledge Document</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Supported formats: PDF, TXT, DOCX (max 10 MB). Duplicate content is automatically blocked.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSeedSamples}
+                disabled={seedingSamples}
+                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-navy-800 hover:bg-blue-100 disabled:opacity-60"
+              >
+                {seedingSamples && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>{seedingSamples ? "Seeding..." : "Load Sample Policies"}</span>
+              </button>
+            </div>
 
             <div
               onDragOver={(e) => {

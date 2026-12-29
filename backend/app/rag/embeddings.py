@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 import hashlib
 import math
+import os
 from typing import Sequence
 
 from openai import OpenAI
@@ -46,6 +47,9 @@ class LocalOnnxEmbeddingProvider(EmbeddingProvider):
     """Uses ChromaDB's built-in lightweight ONNX all-MiniLM-L6-v2 embedder."""
 
     def __init__(self) -> None:
+        if os.getenv("VERCEL"):
+            os.environ.setdefault("HOME", "/tmp")
+            os.environ.setdefault("XDG_CACHE_HOME", "/tmp/.cache")
         from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
         self._fn = DefaultEmbeddingFunction()
