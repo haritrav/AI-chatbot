@@ -179,6 +179,20 @@ def test_admin_csv_upload_and_chat_retrieval(
     assert len(body["citations"]) >= 1
     assert body["citations"][0]["title"] == "dataset"
 
+    # Reprocess succeeds even if ephemeral /tmp disk file was wiped on a serverless cold start
+    import uuid
+    detail = client.get(f"/api/documents/{doc['id']}", headers=admin_headers).json()
+    from app.models.entities import Document as DocModel
+    from app.database.session import get_session_factory
+    with get_session_factory()() as db_sess:
+        db_doc = db_sess.get(DocModel, uuid.UUID(detail["id"]))
+        if db_doc:
+            Path(db_doc.file_path).unlink(missing_ok=True)
+    reproc = client.post(f"/api/documents/{doc['id']}/reprocess", headers=admin_headers)
+    assert reproc.status_code == 200
+    assert reproc.json()["processing_status"] == "indexed"
+    assert reproc.json()["chunk_count"] >= 1
+
 
 def test_seed_sample_documents_endpoint(
     client: TestClient,

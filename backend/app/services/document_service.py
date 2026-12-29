@@ -121,25 +121,31 @@ class DocumentService:
             if not chunks:
                 raise ValueError("No readable text content could be extracted from this document.")
 
-            # Compute embeddings once, store durably in PostgreSQL, and index in ChromaDB
+            # Save extracted chunk texts first so serverless /tmp wipes still allow Reprocess & preview
+            db.execute(delete(DocumentChunkRecord).where(DocumentChunkRecord.document_id == doc.id))
+            chunk_records: list[DocumentChunkRecord] = []
+            for idx, chunk in enumerate(chunks):
+                rec = DocumentChunkRecord(
+                    id=chunk.chunk_id,
+                    document_id=doc.id,
+                    chunk_index=idx,
+                    text=chunk.text,
+                    chunk_metadata=chunk.metadata,
+                    embedding=[],
+                )
+                db.add(rec)
+                chunk_records.append(rec)
+            db.commit()
+
+            # Compute embeddings and populate ChromaDB + PostgreSQL embeddings
             embedder = get_embedding_provider()
             embeddings = embedder.embed_documents([c.text for c in chunks])
 
             vector_store.delete_document(str(doc.id))
             inserted = vector_store.upsert_chunks(chunks, embeddings=embeddings)
 
-            db.execute(delete(DocumentChunkRecord).where(DocumentChunkRecord.document_id == doc.id))
-            for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
-                db.add(
-                    DocumentChunkRecord(
-                        id=chunk.chunk_id,
-                        document_id=doc.id,
-                        chunk_index=idx,
-                        text=chunk.text,
-                        chunk_metadata=chunk.metadata,
-                        embedding=[float(x) for x in emb],
-                    )
-                )
+            for rec, emb in zip(chunk_records, embeddings):
+                rec.embedding = [float(x) for x in emb]
 
             doc.chunk_count = inserted
             doc.processing_status = "indexed"
@@ -210,6 +216,28 @@ class DocumentService:
         )
         return doc
 
+    def _restore_bundled_source_if_present(self, doc: Document) -> bool:
+        """Restore bundled repo data/sample files if ephemeral serverless /tmp storage was cleared."""
+        search_roots = [
+            Path(__file__).resolve().parents[1] / "data" / "sample_documents",
+            Path(__file__).resolve().parents[3] / "data" / "sample_documents",
+            Path(__file__).resolve().parents[3] / "data" / "datasets",
+            Path(__file__).resolve().parents[3] / "data",
+        ]
+        for root in search_roots:
+            if not root.exists():
+                continue
+            for candidate in root.iterdir():
+                if not candidate.is_file():
+                    continue
+                content = candidate.read_bytes()
+                if hashlib.sha256(content).hexdigest() == doc.file_hash or candidate.name == doc.filename:
+                    target = Path(doc.file_path)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
+                    return True
+        return False
+
     def reprocess_document(
         self,
         db: Session,
@@ -221,14 +249,24 @@ class DocumentService:
         doc = db.get(Document, document_id)
         if not doc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-        if not Path(doc.file_path).exists():
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Source file is missing from storage.",
+        if not Path(doc.file_path).exists() and not self._restore_bundled_source_if_present(doc):
+            stored_chunks = list(
+                db.scalars(
+                    select(DocumentChunkRecord)
+                    .where(DocumentChunkRecord.document_id == doc.id)
+                    .order_by(DocumentChunkRecord.chunk_index.asc())
+                )
             )
-        doc.version += 1
-        db.commit()
-        self._index_document(db, doc)
+            if not stored_chunks:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Source file is missing from storage. Please upload or replace the file.",
+                )
+            self._reprocess_from_stored_chunks(db, doc, stored_chunks)
+        else:
+            doc.version += 1
+            db.commit()
+            self._index_document(db, doc)
 
         record_audit_log(
             db,
@@ -240,6 +278,48 @@ class DocumentService:
             ip_address=ip_address,
         )
         return doc
+
+    def _reprocess_from_stored_chunks(
+        self,
+        db: Session,
+        doc: Document,
+        stored_chunks: list[DocumentChunkRecord],
+    ) -> Document:
+        from app.rag.chunker import DocumentChunk
+
+        vector_store = get_vector_store()
+        try:
+            doc.version += 1
+            doc.processing_status = "processing"
+            doc.error_message = None
+            db.commit()
+
+            chunks = [
+                DocumentChunk(
+                    chunk_id=rec.id,
+                    text=rec.text,
+                    metadata=rec.chunk_metadata or {},
+                )
+                for rec in stored_chunks
+            ]
+            embedder = get_embedding_provider()
+            embeddings = embedder.embed_documents([c.text for c in chunks])
+            vector_store.delete_document(str(doc.id))
+            inserted = vector_store.upsert_chunks(chunks, embeddings=embeddings)
+            for rec, emb in zip(stored_chunks, embeddings):
+                rec.embedding = [float(x) for x in emb]
+            doc.chunk_count = inserted
+            doc.processing_status = "indexed"
+            doc.error_message = None
+            db.commit()
+            db.refresh(doc)
+            return doc
+        except Exception as exc:
+            doc.processing_status = "failed"
+            doc.error_message = str(exc)[:500]
+            db.commit()
+            db.refresh(doc)
+            return doc
 
     def delete_document(
         self,
