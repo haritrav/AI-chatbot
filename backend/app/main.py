@@ -64,11 +64,7 @@ def create_app() -> FastAPI:
     @app.get("/api/health", tags=["Health"])
     def health_check():
         cfg = get_settings()
-        llm_ok = (
-            bool(cfg.OPENAI_API_KEY.strip())
-            if cfg.LLM_PROVIDER == "openai"
-            else bool(cfg.ANTHROPIC_API_KEY.strip())
-        )
+        llm_ok = cfg.has_active_llm_credentials()
         smtp_ok = all(
             bool(v.strip())
             for v in (cfg.SMTP_HOST, cfg.SMTP_USERNAME, cfg.SMTP_PASSWORD, cfg.EMAIL_FROM)

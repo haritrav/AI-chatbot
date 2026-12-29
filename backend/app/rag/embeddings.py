@@ -22,21 +22,31 @@ class EmbeddingProvider(ABC):
 
 
 class OpenAIEmbeddingProvider(EmbeddingProvider):
-    """Generates embeddings using OpenAI's embeddings API."""
+    """Generates embeddings using OpenAI or OpenAI-compatible (e.g. Gemini) embeddings APIs."""
 
-    def __init__(self, api_key: str, model: str) -> None:
+    def __init__(self, api_key: str, model: str, base_url: str | None = None, batch_size: int = 50) -> None:
         if not api_key.strip():
             raise ConfigurationError(
-                "OPENAI_API_KEY is required when using an OpenAI embedding model."
+                "An API key is required for remote embedding generation."
             )
-        self.client = OpenAI(api_key=api_key, timeout=30.0)
+        self.client = OpenAI(
+            api_key=api_key,
+            base_url=base_url.strip() if base_url and base_url.strip() else None,
+            timeout=30.0,
+        )
         self.model = model
+        self.batch_size = batch_size
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
-        response = self.client.embeddings.create(model=self.model, input=list(texts))
-        return [item.embedding for item in response.data]
+        items = list(texts)
+        vectors: list[list[float]] = []
+        for idx in range(0, len(items), self.batch_size):
+            batch = items[idx : idx + self.batch_size]
+            response = self.client.embeddings.create(model=self.model, input=batch)
+            vectors.extend(item.embedding for item in response.data)
+        return vectors
 
     def embed_query(self, text: str) -> list[float]:
         response = self.client.embeddings.create(model=self.model, input=[text])
@@ -110,10 +120,34 @@ def get_embedding_provider() -> EmbeddingProvider:
 
     settings = get_settings()
     model = settings.EMBEDDING_MODEL.strip()
+    if model.startswith("gemini-embedding-"):
+        if not settings.GEMINI_API_KEY.strip():
+            raise ConfigurationError(
+                "GEMINI_API_KEY is required when using a Gemini embedding model."
+            )
+        return OpenAIEmbeddingProvider(
+            api_key=settings.GEMINI_API_KEY,
+            model=model,
+            base_url=settings.GEMINI_BASE_URL,
+        )
     if model.startswith("text-embedding-"):
-        return OpenAIEmbeddingProvider(api_key=settings.OPENAI_API_KEY, model=model)
+        if model == "text-embedding-004" and settings.GEMINI_API_KEY.strip():
+            return OpenAIEmbeddingProvider(
+                api_key=settings.GEMINI_API_KEY,
+                model=model,
+                base_url=settings.GEMINI_BASE_URL,
+            )
+        if not settings.OPENAI_API_KEY.strip():
+            raise ConfigurationError(
+                "OPENAI_API_KEY is required when using an OpenAI embedding model."
+            )
+        return OpenAIEmbeddingProvider(
+            api_key=settings.OPENAI_API_KEY,
+            model=model,
+            base_url=settings.OPENAI_BASE_URL or None,
+        )
     if model in {"local", "all-MiniLM-L6-v2", "onnx"}:
         return LocalOnnxEmbeddingProvider()
     raise ConfigurationError(
-        f"Unsupported EMBEDDING_MODEL '{model}'. Use 'text-embedding-3-small' (OpenAI) or 'all-MiniLM-L6-v2' (local ONNX)."
+        f"Unsupported EMBEDDING_MODEL '{model}'. Use 'gemini-embedding-001' (free Gemini tier), 'text-embedding-3-small' (OpenAI), or 'all-MiniLM-L6-v2' (local ONNX)."
     )

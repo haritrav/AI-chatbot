@@ -52,9 +52,16 @@ class Settings(BaseSettings):
     # LLM & Embeddings
     LLM_PROVIDER: str = "openai"
     OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = ""
     ANTHROPIC_API_KEY: str = ""
+    GEMINI_API_KEY: str = ""
+    GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     OPENAI_MODEL: str = "gpt-4o-mini"
     ANTHROPIC_MODEL: str = "claude-3-5-sonnet-latest"
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
     EMBEDDING_MODEL: str = "text-embedding-3-small"
     LLM_TIMEOUT_SECONDS: int = 30
     LLM_MAX_TOKENS: int = 800
@@ -94,8 +101,8 @@ class Settings(BaseSettings):
     @classmethod
     def validate_provider(cls, value: str) -> str:
         normalized = value.strip().lower()
-        if normalized not in {"openai", "anthropic"}:
-            raise ValueError("LLM_PROVIDER must be either 'openai' or 'anthropic'")
+        if normalized not in {"openai", "anthropic", "gemini", "groq"}:
+            raise ValueError("LLM_PROVIDER must be one of 'openai', 'anthropic', 'gemini', or 'groq'")
         return normalized
 
     @property
@@ -138,14 +145,26 @@ class Settings(BaseSettings):
             )
         return secret
 
+    def has_active_llm_credentials(self) -> bool:
+        key_map = {
+            "openai": self.OPENAI_API_KEY,
+            "anthropic": self.ANTHROPIC_API_KEY,
+            "gemini": self.GEMINI_API_KEY,
+            "groq": self.GROQ_API_KEY,
+        }
+        return bool(key_map.get(self.LLM_PROVIDER, "").strip())
+
     def require_llm_credentials(self) -> None:
-        if self.LLM_PROVIDER == "openai" and not self.OPENAI_API_KEY.strip():
+        env_var_map = {
+            "openai": ("OPENAI_API_KEY", self.OPENAI_API_KEY),
+            "anthropic": ("ANTHROPIC_API_KEY", self.ANTHROPIC_API_KEY),
+            "gemini": ("GEMINI_API_KEY", self.GEMINI_API_KEY),
+            "groq": ("GROQ_API_KEY", self.GROQ_API_KEY),
+        }
+        env_name, val = env_var_map.get(self.LLM_PROVIDER, ("OPENAI_API_KEY", ""))
+        if not val.strip():
             raise ConfigurationError(
-                "OPENAI_API_KEY is missing while LLM_PROVIDER=openai. Configure OPENAI_API_KEY in .env."
-            )
-        if self.LLM_PROVIDER == "anthropic" and not self.ANTHROPIC_API_KEY.strip():
-            raise ConfigurationError(
-                "ANTHROPIC_API_KEY is missing while LLM_PROVIDER=anthropic. Configure ANTHROPIC_API_KEY in .env."
+                f"{env_name} is missing while LLM_PROVIDER={self.LLM_PROVIDER}. Configure {env_name} in environment variables."
             )
 
     def require_smtp_credentials(self) -> None:

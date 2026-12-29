@@ -19,8 +19,19 @@ class BaseLLMClient(ABC):
 
 
 class OpenAILLMClient(BaseLLMClient):
-    def __init__(self, api_key: str, model: str, timeout: int, max_tokens: int) -> None:
-        self.client = openai.OpenAI(api_key=api_key, timeout=float(timeout))
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        timeout: int,
+        max_tokens: int,
+        base_url: str | None = None,
+    ) -> None:
+        self.client = openai.OpenAI(
+            api_key=api_key,
+            base_url=base_url.strip() if base_url and base_url.strip() else None,
+            timeout=float(timeout),
+        )
         self.model = model
         self.max_tokens = max_tokens
 
@@ -90,12 +101,19 @@ def get_llm_client() -> BaseLLMClient:
 
     settings = get_settings()
     settings.require_llm_credentials()
-    if settings.LLM_PROVIDER == "openai":
+    openai_compat = {
+        "openai": (settings.OPENAI_API_KEY, settings.OPENAI_MODEL, settings.OPENAI_BASE_URL),
+        "gemini": (settings.GEMINI_API_KEY, settings.GEMINI_MODEL, settings.GEMINI_BASE_URL),
+        "groq": (settings.GROQ_API_KEY, settings.GROQ_MODEL, settings.GROQ_BASE_URL),
+    }
+    if settings.LLM_PROVIDER in openai_compat:
+        api_key, model, base_url = openai_compat[settings.LLM_PROVIDER]
         return OpenAILLMClient(
-            api_key=settings.OPENAI_API_KEY,
-            model=settings.OPENAI_MODEL,
+            api_key=api_key,
+            model=model,
             timeout=settings.LLM_TIMEOUT_SECONDS,
             max_tokens=settings.LLM_MAX_TOKENS,
+            base_url=base_url,
         )
     if settings.LLM_PROVIDER == "anthropic":
         return AnthropicLLMClient(

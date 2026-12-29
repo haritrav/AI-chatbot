@@ -23,6 +23,34 @@ def test_missing_credentials_raise_clear_configuration_errors(monkeypatch: pytes
     with pytest.raises(ConfigurationError, match="ANTHROPIC_API_KEY"):
         get_llm_client()
 
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    get_settings.cache_clear()
+    with pytest.raises(ConfigurationError, match="GEMINI_API_KEY"):
+        get_llm_client()
+
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    get_settings.cache_clear()
+    with pytest.raises(ConfigurationError, match="GROQ_API_KEY"):
+        get_llm_client()
+
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    get_settings.cache_clear()
+    gemini_client = get_llm_client()
+    assert gemini_client.model == "gemini-2.5-flash"
+    assert "generativelanguage.googleapis.com" in str(gemini_client.client.base_url)
+
+    from app.rag.embeddings import get_embedding_provider, set_embedding_provider
+    set_embedding_provider(None)
+    monkeypatch.setenv("EMBEDDING_MODEL", "gemini-embedding-001")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    get_settings.cache_clear()
+    emb_provider = get_embedding_provider()
+    assert emb_provider.model == "gemini-embedding-001"
+    assert "generativelanguage.googleapis.com" in str(emb_provider.client.base_url)
+
     monkeypatch.setenv("SMTP_HOST", "")
     monkeypatch.setenv("SMTP_USERNAME", "")
     monkeypatch.setenv("SMTP_PASSWORD", "")
