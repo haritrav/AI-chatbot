@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 
 import anthropic
+import httpx
 import openai
 
 from app.config import ConfigurationError, get_settings
@@ -35,19 +36,73 @@ class OpenAILLMClient(BaseLLMClient):
         self.model = model
         self.max_tokens = max_tokens
 
+    def _is_gemini_endpoint(self) -> bool:
+        return "generativelanguage.googleapis.com" in str(self.client.base_url) or self.model.startswith("gemini-")
+
+    def _native_gemini_generate(self, system_prompt: str, user_prompt: str) -> str:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        base_payload = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        }
+        headers = {"x-goog-api-key": self.client.api_key, "Content-Type": "application/json"}
+        gen_configs = [
+            {
+                "temperature": 0.2,
+                "maxOutputTokens": max(self.max_tokens, 2048),
+                "thinkingConfig": {"thinkingBudget": 0},
+            },
+            {
+                "temperature": 0.2,
+                "maxOutputTokens": max(self.max_tokens, 2048),
+            },
+        ]
+        last_err: Exception | None = None
+        for cfg in gen_configs:
+            try:
+                resp = httpx.post(
+                    url,
+                    headers=headers,
+                    json={**base_payload, "generationConfig": cfg},
+                    timeout=30.0,
+                )
+                if resp.status_code == 400 and "thinkingConfig" in cfg:
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                candidates = data.get("candidates") or []
+                for cand in candidates:
+                    parts = (cand.get("content") or {}).get("parts") or []
+                    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+                    if text:
+                        return text
+                raise LLMServiceError("Gemini returned an empty response.")
+            except LLMServiceError:
+                raise
+            except Exception as exc:
+                last_err = exc
+        raise LLMServiceError(f"Gemini API error: {last_err}") from last_err
+
     def generate(self, system_prompt: str, user_prompt: str) -> str:
+        is_gemini = self._is_gemini_endpoint()
+        kwargs: dict = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.2,
+            "max_tokens": max(self.max_tokens, 2048) if is_gemini else self.max_tokens,
+        }
+        if is_gemini:
+            kwargs["reasoning_effort"] = "none"
+
         try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                temperature=0.2,
-                max_tokens=self.max_tokens,
-            )
+            response = self.client.chat.completions.create(**kwargs)
             content = response.choices[0].message.content
             if not content or not content.strip():
+                if is_gemini:
+                    return self._native_gemini_generate(system_prompt, user_prompt)
                 raise LLMServiceError("LLM returned an empty response.")
             return content.strip()
         except openai.RateLimitError as exc:
@@ -55,6 +110,8 @@ class OpenAILLMClient(BaseLLMClient):
         except openai.APITimeoutError as exc:
             raise LLMServiceError("AI provider request timed out.") from exc
         except openai.APIError as exc:
+            if is_gemini:
+                return self._native_gemini_generate(system_prompt, user_prompt)
             raise LLMServiceError(f"AI provider error: {exc}") from exc
 
 

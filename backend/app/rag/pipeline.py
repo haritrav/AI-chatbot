@@ -1,6 +1,7 @@
 """End-to-end RAG + Guardrails orchestration pipeline."""
 
 from dataclasses import dataclass
+import sys
 import time
 
 from app.config import ConfigurationError
@@ -145,7 +146,8 @@ def run_support_rag_pipeline(
         raw_answer = llm.generate(SYSTEM_INSTRUCTIONS, user_prompt)
     except ConfigurationError:
         raise
-    except LLMServiceError:
+    except LLMServiceError as exc:
+        print(f"[SupportIQ LLMServiceError] {exc}", file=sys.stderr, flush=True)
         elapsed = int((time.perf_counter() - start) * 1000)
         return RAGPipelineResult(
             answer=(

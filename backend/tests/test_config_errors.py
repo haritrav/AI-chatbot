@@ -41,6 +41,7 @@ def test_missing_credentials_raise_clear_configuration_errors(monkeypatch: pytes
     gemini_client = get_llm_client()
     assert gemini_client.model == "gemini-2.5-flash"
     assert "generativelanguage.googleapis.com" in str(gemini_client.client.base_url)
+    assert gemini_client._is_gemini_endpoint() is True
 
     from app.rag.embeddings import get_embedding_provider, set_embedding_provider
     set_embedding_provider(None)
