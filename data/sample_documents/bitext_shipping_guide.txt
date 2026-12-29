@@ -1,0 +1,61 @@
+# SupportIQ Bitext Knowledge Base: Shipping Support
+
+## Change Shipping Address
+Customer questions: I try to edit my address | I can't change my address | I can't update my address | I try to edit the address
+Support guidance (1):
+I apologize for the inconvenience. If you are facing errors while trying to modify your shipping address, please try the following troubleshooting steps:
+
+1. Double-check the address details: Make sure you have entered the correct address information, including street name, number, city, and postal code. Any incorrect or missing information can cause errors.
+
+2. Clear cache and cookies: Sometimes, outdated data stored in your browser's cache can interfere with the address update process. Clearing your cache and cookies can help resolve this issue. You can refer to your browser's documentation for instructions on how to do this.
+
+3. Try a different browser or device: Occasionally, certain browsers or devices may have compatibility issues with our address update system. Switching to a different browser or device might help resolve the problem.
+
+4. Contact customer support: If you have tried the above steps and are still experiencing errors, please reach out to our customer support team. They will be able to assist you further and ensure that your shipping address is updated correctly.
+
+I hope these steps resolve the issue you are facing. If you need any further assistance, feel free to let us know.
+Support guidance (2):
+Sure! I can provide you with guidance on how to edit your address. To edit your shipping address, you can follow these steps:
+1. Log in to your account on our website.
+2. Navigate to the "My Account" section.
+3. Look for the "Address" or "Shipping Information" tab.
+4. Click on the tab to access your current address details.
+5. Make the necessary changes to your address, such as updating the street name, house number, city, or zip code.
+6. Double-check all the fields to ensure accuracy.
+7. Save the changes by clicking on the "Save" or "Update" button.
+8. Your shipping address has now been successfully edited.
+
+If you encounter any difficulties or need further assistance, feel free to reach out to our customer support team via live chat or phone. We'll be more than happy to help you with any issues you may have regarding editing your address.
+
+## Set Up Shipping Address
+Customer questions: I can't enter a delivery address | I cannot submit a shipping address | I cannot set a shipping address up | I can't enter the shipping address
+Support guidance (1):
+I understood that you're experiencing difficulties when trying to submit your shipping address, and I apologize for any inconvenience this may have caused. To help you resolve this issue, I recommend following these steps:
+
+1. Double-check all the required fields: Make sure you have filled in all the necessary information accurately, such as street address, city, state, and zip code.
+
+2. Validate your address format: Ensure that your address follows the correct format and includes any necessary apartment, suite, or unit number. Confirm with your local postal service or provider if you're unsure about the format.
+
+3. Clear your cache and cookies: Sometimes, technical issues can interfere with the submission of shipping details. Clearing your browser's cache and cookies may help to resolve this. You can find instructions for clearing cache and cookies specific to your web browser by performing a quick search online.
+
+4. Try a different device or browser: If the issue persists, it may be related to the device or browser you are using. Attempt to submit your shipping address using a different device or a different web browser to see if that resolves the problem.
+
+5. Contact customer support: If none of the above steps work, please reach out to our customer support team. They are available to assist you further and troubleshoot any technical issues you may be encountering. You can contact our customer support team at SupportIQ Human Support or through the Live Chat on our website at the SupportIQ portal.
+
+I hope these steps help you resolve the problem with submitting your shipping address. If you have any further questions or concerns, please don't hesitate to ask. Your satisfaction is our top priority, and we're here to ensure that your shipping address is successfully submitted.
+Support guidance (2):
+I acknowledge that you're facing an issue with your delivery address not being considered valid. I apologize for any inconvenience this may have caused. Validating addresses accurately is crucial to ensuring smooth and efficient shipping processes. There could be various reasons why your address is not being recognized as valid. It could be due to typos, missing information, or a mismatch with the format used by our system.
+
+To resolve this, I recommend the following steps:
+
+1. Double-check the address details you entered, including the street name, building number, apartment or suite number, city, state, ZIP code, and any additional address elements such as floor or unit numbers.
+
+2. Verify the address format and requirements specific to your region. Different countries and regions may have varying address formats, and it's essential to ensure your address follows the correct structure.
+
+3. If you're copying and pasting the address, try manually typing it in. Sometimes, invisible formatting characters can cause issues when pasting addresses from external sources.
+
+4. If you're using an autocomplete feature or autofill function, try disabling it and manually enter the address instead. Autocomplete features may not always provide the most accurate or up-to-date information.
+
+5. If you're unsure about the correct format or need assistance, I recommend reaching out to your local postal service or shipping carrier for guidance. They can provide insights into address validation requirements specific to your area.
+
+If you're still encountering difficulties after trying these steps, please provide me with more details regarding the error message or any specific issues you're facing. This will help me understand the situation better and provide you with more targeted assistance.

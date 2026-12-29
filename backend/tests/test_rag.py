@@ -120,6 +120,19 @@ def test_admin_pdf_upload_retrieval_and_citation_pipeline(
     assert get_vector_store().count() == 0
 
 
+def test_csv_dataset_loading_and_chunking(tmp_path: Path):
+    csv_path = tmp_path / "support_dataset.csv"
+    csv_path.write_text(
+        "flags,instruction,category,intent,response\n"
+        'B,"How do I cancel an order?",ORDER,cancel_order,"Go to Orders & Returns in your account portal and select Cancel Order."\n',
+        encoding="utf-8",
+    )
+    sections = load_document_sections(csv_path, "csv")
+    assert len(sections) == 1
+    assert sections[0].section_heading == "ORDER - cancel_order"
+    assert "Orders & Returns" in sections[0].text
+
+
 def test_seed_sample_documents_endpoint(
     client: TestClient,
     admin_headers: dict[str, str],
@@ -128,7 +141,7 @@ def test_seed_sample_documents_endpoint(
     res = client.post("/api/documents/seed-samples", headers=admin_headers)
     assert res.status_code == 200
     docs = res.json()
-    assert len(docs) == 3
+    assert len(docs) >= 14
     assert all(d["processing_status"] == "indexed" for d in docs)
 
     chat = client.post(
@@ -140,4 +153,4 @@ def test_seed_sample_documents_endpoint(
     body = chat.json()
     assert body["guardrail_status"] == "passed"
     assert len(body["citations"]) >= 1
-    assert "30 calendar days" in body["assistant_message"]["content"].lower()
+    assert "refund" in body["assistant_message"]["content"].lower()

@@ -5,11 +5,11 @@ from pathlib import Path
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models.entities import Document, DocumentChunkRecord
+from app.models.entities import AuditLog, Document, DocumentChunkRecord, User
 from app.rag.chunker import chunk_sections
 from app.rag.cleaner import clean_text
 from app.rag.embeddings import get_embedding_provider
@@ -34,7 +34,7 @@ class DocumentService:
         content: bytes,
         title: str | None,
         source_url: str | None,
-        uploaded_by: uuid.UUID,
+        uploaded_by: uuid.UUID | None,
         replace_existing: bool = False,
         ip_address: str | None = None,
     ) -> Document:
@@ -292,7 +292,7 @@ class DocumentService:
         self,
         db: Session,
         *,
-        uploaded_by: uuid.UUID,
+        uploaded_by: uuid.UUID | None,
         ip_address: str | None = None,
     ) -> list[Document]:
         candidates = [
@@ -327,6 +327,25 @@ class DocumentService:
             )
             seeded.append(doc)
         return seeded
+
+    def ensure_default_knowledge_base(self, db: Session) -> None:
+        """Auto-seed built-in policy & Bitext KB docs once on a fresh production database."""
+        settings = get_settings()
+        if settings.APP_ENV != "production":
+            return
+        doc_count = db.scalar(select(func.count(Document.id))) or 0
+        if doc_count > 0:
+            return
+        deleted_before = db.scalar(
+            select(func.count(AuditLog.id)).where(AuditLog.action == "document_deleted")
+        ) or 0
+        if deleted_before > 0:
+            return
+        admin_user = db.scalar(select(User).where(User.role == "admin").limit(1))
+        self.seed_sample_documents(
+            db,
+            uploaded_by=admin_user.id if admin_user else None,
+        )
 
 
 document_service = DocumentService()

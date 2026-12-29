@@ -86,6 +86,7 @@ def list_documents(
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    document_service.ensure_default_knowledge_base(db)
     stmt = select(Document).order_by(Document.created_at.desc())
     if status_filter:
         stmt = stmt.where(Document.processing_status == status_filter)

@@ -1,0 +1,47 @@
+# SupportIQ Bitext Knowledge Base: Delivery Support
+
+## Delivery Options
+Customer questions: I try to see the shipment methods | I call to see the shipping methods | I have to see the shipment options | I try to check the delivery methods
+Support guidance (1):
+I'm on it! I would be delighted to provide you with the information you need regarding placing an order from your delivery country. Let me explain the available options to you.
+
+We offer shipping to your delivery country, allowing you to place an order and have it delivered to your desired location. Our delivery options include:
+
+1. Standard Shipping: This option typically arrives within a certain number of business days, which may vary based on the specific location in your delivery country. It is ideal for non-urgent items.
+
+2. Expedited Shipping: If you require faster delivery, our expedited shipping option ensures that your order reaches you in a shorter timeframe. The exact number of business days for delivery will also depend on your location within your delivery country.
+
+3. Express Shipping: For those who need their order urgently, our express shipping option guarantees quick delivery within a specified number of business days. Please note that additional charges may apply for express shipping.
+
+4. In-Store Pickup: If you prefer to collect your order personally, we also offer the convenient option of in-store pickup. You can select a nearby store in your delivery country, and once your order is ready, you can visit the store at your convenience to collect it.
+
+Please remember that the exact delivery time may vary depending on the specific item, availability, and other factors. During the checkout process, you will see the available shipping options for your order, along with the estimated delivery time.
+
+If you have any specific concerns or questions regarding placing an order from your delivery country, please don't hesitate to let me know. I'm here to assist you every step of the way.
+Support guidance (2):
+Ah, your delivery city! A wonderful city indeed. I'm thrilled to guide you through our delivery options available in the vibrant city of your delivery city. Let's explore the possibilities together!
+
+1. Standard Shipping: With our standard shipping service, you can expect your package to arrive within 3 to 5 business days right at your doorstep in your delivery city. It's a reliable option for those who don't have urgent delivery requirements.
+
+2. Expedited Shipping: If you're in need of a speedier delivery, our expedited shipping option is perfect for you. Your package will reach your delivery city in just 3 to 5 business days. It's an excellent choice when time is of the essence.
+
+3. Express Delivery: For the ultimate in convenience and swift service, consider our express delivery option. Your package will be delivered to your doorstep in your delivery city within 3 to 5 business days, ensuring that you receive it as quickly as possible.
+
+4. In-Store Pickup: If you prefer a more personal touch, you can always choose our in-store pickup option. Simply select the items you wish to purchase online, and we'll have them ready for you to collect from our store in your delivery city at your convenience.
+
+Please bear in mind that the exact delivery times may vary depending on factors like item availability and shipping location. If you have any specific concerns or questions about delivery to your delivery city or anything else, please don't hesitate to reach out. I'm here to help make your shopping experience as smooth and enjoyable as possible.
+
+## Delivery Period
+Customer questions: I am looking for shipping periods | I am trying to find shipping periods | I want information about shipping period | I try to see when will my product arrive
+Support guidance (1):
+We understand that you are unsure about how to track the estimated delivery time of your package. Don't worry, we are here to help! To determine the estimated arrival date of your article, you can try the following steps:
+
+1. Check your email: Look for an email confirmation from our company regarding your purchase. This email might contain information about the estimated delivery date.
+
+2. Visit our website: Log in to your account on our website and navigate to the "Order History" or "Track Order" section. Here you should be able to find detailed information about your order, including the estimated delivery time.
+
+3. Contact customer support: If you are still unable to locate the estimated delivery time, our customer support team will be happy to assist you. You can reach out to them via phone, email, or live chat. They will need your order number or any other relevant details to provide you with an accurate estimate.
+
+By following these steps, you should be able to determine how soon you can expect your article to arrive. We hope this helps! Let us know if you have any further questions or need additional assistance.
+Support guidance (2):
+We understand that tracking the delivery time of your parcel is important to you. Allow me to guide you through the process. To check the estimated arrival date of your parcel, you can visit our website and log in to your account. Once logged in, navigate to the "Order History" or "Track Order" section. There you will find detailed information about your order, including the expected delivery date. If you do not have an account, you can also track your parcel using the tracking number provided in the confirmation email. Simply enter the tracking number on our website's tracking page or through the courier's tracking system. Both methods will provide you with the most up-to-date information on the status and delivery date of your parcel. If you encounter any difficulties or have any further questions, please feel free to let us know. We are here to assist you at every step of the way.

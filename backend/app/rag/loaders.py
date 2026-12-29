@@ -1,6 +1,7 @@
 """Document security validation and text extraction for PDF, DOCX, and TXT files."""
 
 from dataclasses import dataclass
+import csv
 from io import BytesIO
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ from docx import Document as DocxDocument
 from pypdf import PdfReader
 
 
-ALLOWED_EXTENSIONS = {"pdf", "txt", "docx"}
+ALLOWED_EXTENSIONS = {"pdf", "txt", "docx", "csv"}
 
 
 class DocumentValidationError(ValueError):
@@ -41,7 +42,7 @@ def validate_uploaded_file(filename: str, content: bytes, max_bytes: int) -> str
     ext = Path(filename).suffix.lower().lstrip(".")
     if ext not in ALLOWED_EXTENSIONS:
         raise DocumentValidationError(
-            "Unsupported file format. Only PDF, TXT, and DOCX documents are supported."
+            "Unsupported file format. Only PDF, TXT, DOCX, and CSV documents are supported."
         )
 
     if ext == "pdf":
@@ -61,16 +62,16 @@ def validate_uploaded_file(filename: str, content: bytes, max_bytes: int) -> str
                     raise DocumentValidationError("DOCX uncompressed payload exceeds safety threshold.")
         except zipfile.BadZipFile as exc:
             raise DocumentValidationError("Corrupted DOCX archive.") from exc
-    elif ext == "txt":
+    elif ext in {"txt", "csv"}:
         if b"\x00" in content:
-            raise DocumentValidationError("Binary content detected in TXT upload.")
+            raise DocumentValidationError(f"Binary content detected in {ext.upper()} upload.")
         try:
             content.decode("utf-8")
         except UnicodeDecodeError:
             try:
                 content.decode("latin-1")
             except UnicodeDecodeError as exc:
-                raise DocumentValidationError("TXT file encoding is not readable.") from exc
+                raise DocumentValidationError(f"{ext.upper()} file encoding is not readable.") from exc
 
     return ext
 
@@ -164,6 +165,50 @@ def extract_txt(file_path: Path) -> list[ExtractedSection]:
     return sections
 
 
+def extract_csv(file_path: Path) -> list[ExtractedSection]:
+    raw = file_path.read_bytes()
+    try:
+        content = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        content = raw.decode("latin-1")
+
+    reader = csv.DictReader(content.splitlines())
+    if not reader.fieldnames:
+        return []
+
+    fields_lower = {f.strip().lower(): f for f in reader.fieldnames if f}
+    q_col = next((fields_lower[k] for k in ("instruction", "question", "query", "prompt") if k in fields_lower), None)
+    a_col = next((fields_lower[k] for k in ("response", "answer", "reply", "output") if k in fields_lower), None)
+    cat_col = next((fields_lower[k] for k in ("category", "topic", "section") if k in fields_lower), None)
+    intent_col = next((fields_lower[k] for k in ("intent", "tag", "label") if k in fields_lower), None)
+
+    grouped: dict[str, list[str]] = {}
+    for row in reader:
+        if q_col and a_col:
+            q_val = (row.get(q_col) or "").strip()
+            a_val = (row.get(a_col) or "").strip()
+            if not q_val and not a_val:
+                continue
+            heading_parts = [
+                (row.get(cat_col) or "").strip() if cat_col else "",
+                (row.get(intent_col) or "").strip() if intent_col else "",
+            ]
+            heading = " - ".join(p for p in heading_parts if p) or "Knowledge Base Q&A"
+            entry = f"Question: {q_val}\nAnswer: {a_val}"
+        else:
+            heading = "Dataset Records"
+            entry = " | ".join(f"{k}: {(v or '').strip()}" for k, v in row.items() if (v or "").strip())
+            if not entry:
+                continue
+        grouped.setdefault(heading, []).append(entry)
+
+    return [
+        ExtractedSection(text="\n\n".join(entries), section_heading=heading[:120])
+        for heading, entries in grouped.items()
+        if entries
+    ]
+
+
 def load_document_sections(file_path: Path, file_type: str) -> list[ExtractedSection]:
     if file_type == "pdf":
         return extract_pdf(file_path)
@@ -171,4 +216,6 @@ def load_document_sections(file_path: Path, file_type: str) -> list[ExtractedSec
         return extract_docx(file_path)
     if file_type == "txt":
         return extract_txt(file_path)
+    if file_type == "csv":
+        return extract_csv(file_path)
     raise DocumentValidationError(f"Unsupported file type: {file_type}")

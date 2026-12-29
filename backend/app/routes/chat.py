@@ -22,6 +22,7 @@ from app.schemas.support import (
 )
 from app.security.dependencies import get_current_user
 from app.security.rate_limit import get_client_ip, rate_limiter
+from app.services.document_service import document_service
 
 router = APIRouter(prefix="/api", tags=["Chat & Conversations"])
 
@@ -35,6 +36,7 @@ def send_chat_message(
 ):
     settings = get_settings()
     rate_limiter.check(f"chat:{current_user.id}:{get_client_ip(request)}", settings.CHAT_RATE_LIMIT_PER_MINUTE)
+    document_service.ensure_default_knowledge_base(db)
 
     if payload.conversation_id is not None:
         conversation = db.get(Conversation, payload.conversation_id)

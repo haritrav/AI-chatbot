@@ -18,7 +18,7 @@ import { DashboardShell } from "@/components/DashboardShell";
 import { ApiError, apiRequest, uploadWithProgress } from "@/services/api";
 import type { KnowledgeDocument } from "@/types";
 
-const ALLOWED_EXTS = [".pdf", ".txt", ".docx"];
+const ALLOWED_EXTS = [".pdf", ".txt", ".docx", ".csv"];
 const MAX_SIZE_BYTES = 10 * 1024 * 1024;
 
 export default function AdminDocumentsPage() {
@@ -68,7 +68,7 @@ export default function AdminDocumentsPage() {
     if (!ALLOWED_EXTS.some((ext) => lower.endsWith(ext))) {
       setBanner({
         type: "error",
-        text: "Unsupported file format. Please select a PDF, TXT, or DOCX file.",
+        text: "Unsupported file format. Please select a PDF, TXT, DOCX, or CSV file.",
       });
       return;
     }
@@ -293,7 +293,7 @@ export default function AdminDocumentsPage() {
               <div>
                 <h2 className="text-base font-bold text-navy-900">Upload Knowledge Document</h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  Supported formats: PDF, TXT, DOCX (max 10 MB). Duplicate content is automatically blocked.
+                  Supported formats: PDF, TXT, DOCX, CSV (max 10 MB). Duplicate content is automatically blocked.
                 </p>
               </div>
               <button
@@ -334,7 +334,7 @@ export default function AdminDocumentsPage() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.txt,.docx"
+                accept=".pdf,.txt,.docx,.csv"
                 onChange={(e) => validateAndStageFile(e.target.files?.[0])}
                 className="hidden"
               />
