@@ -43,6 +43,44 @@ def test_missing_credentials_raise_clear_configuration_errors(monkeypatch: pytes
     assert "generativelanguage.googleapis.com" in str(gemini_client.client.base_url)
     assert gemini_client._is_gemini_endpoint() is True
 
+    # Test dynamic Gemini model discovery fallback when primary model returns 404
+    import httpx
+    import app.rag.llm_client as llm_mod
+
+    llm_mod._resolved_gemini_model = None
+
+    def fake_get(url, headers=None, timeout=15.0):
+        req = httpx.Request("GET", url)
+        return httpx.Response(
+            200,
+            request=req,
+            json={
+                "models": [
+                    {"name": "models/gemini-embedding-001", "supportedGenerationMethods": ["embedContent"]},
+                    {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                ]
+            },
+        )
+
+    def fake_post(url, headers=None, json=None, timeout=30.0):
+        req = httpx.Request("POST", url)
+        if "gemini-2.5-flash-lite" in url:
+            return httpx.Response(
+                200,
+                request=req,
+                json={"candidates": [{"content": {"parts": [{"text": "Returns are allowed within 30 days."}]}}]},
+            )
+        return httpx.Response(404, request=req, json={"error": {"message": "Not found"}})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(httpx, "post", fake_post)
+    try:
+        answer = gemini_client._native_gemini_generate("sys", "What is return policy?")
+        assert "30 days" in answer
+        assert llm_mod._resolved_gemini_model == "gemini-2.5-flash-lite"
+    finally:
+        llm_mod._resolved_gemini_model = None
+
     from app.rag.embeddings import get_embedding_provider, set_embedding_provider
     set_embedding_provider(None)
     monkeypatch.setenv("EMBEDDING_MODEL", "gemini-embedding-001")
