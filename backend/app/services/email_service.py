@@ -119,10 +119,21 @@ class EmailService:
         customer_email: str,
         issue: str,
         summary: str,
+        recipient_emails: list[str] | None = None,
     ) -> None:
         settings = get_settings()
-        target = settings.SUPPORT_NOTIFICATION_EMAIL.strip() or settings.EMAIL_FROM.strip()
-        if not target:
+        targets: list[str] = []
+        for raw_addr in settings.SUPPORT_NOTIFICATION_EMAIL.split(","):
+            cleaned = raw_addr.strip()
+            if cleaned and cleaned not in targets:
+                targets.append(cleaned)
+        for addr in recipient_emails or []:
+            cleaned = addr.strip()
+            if cleaned and cleaned not in targets:
+                targets.append(cleaned)
+        if not targets and settings.EMAIL_FROM.strip():
+            targets.append(settings.EMAIL_FROM.strip())
+        if not targets:
             return
         subject = f"[SupportIQ] Escalated Ticket {ticket_number}: {issue[:60]}"
         text_body = (
@@ -139,7 +150,8 @@ class EmailService:
           <p><strong>Summary:</strong><br>{html.escape(summary)}</p>
         </div>
         """
-        self.send_email(target, subject, text_body, html_body)
+        for target in targets:
+            self.send_email(target, subject, text_body, html_body)
 
 
 email_service = EmailService()

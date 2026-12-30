@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import secrets
+import sys
 import uuid
 
 from fastapi import HTTPException, status
@@ -84,16 +85,27 @@ class TicketService:
         db.commit()
         db.refresh(ticket)
 
-        # Best-effort support agent notification when SMTP is configured
+        admin_emails = list(
+            db.scalars(
+                select(User.email).where(
+                    User.role == "admin",
+                    User.is_active.is_(True),
+                    User.is_verified.is_(True),
+                )
+            )
+        )
+
+        # Best-effort support agent/admin notification when SMTP is configured
         try:
             email_service.send_ticket_escalation_notification(
                 ticket_number=ticket.ticket_number,
                 customer_email=user.email,
                 issue=ticket.issue,
                 summary=ticket.summary,
+                recipient_emails=admin_emails,
             )
-        except (ConfigurationError, RuntimeError):
-            pass
+        except (ConfigurationError, RuntimeError) as exc:
+            print(f"[SupportIQ TicketEmailError] {exc}", file=sys.stderr, flush=True)
 
         record_audit_log(
             db,

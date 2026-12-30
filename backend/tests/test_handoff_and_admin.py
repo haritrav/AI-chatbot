@@ -37,6 +37,12 @@ def test_human_handoff_ticket_lifecycle_and_isolation(
     assert ticket["status"] == "open"
     ticket_id = ticket["id"]
 
+    # Escalation alert email must go to the admin account (not EMAIL_FROM or the customer)
+    escalation_emails = [e for e in sent_emails if ticket["ticket_number"] in e["subject"]]
+    assert len(escalation_emails) >= 1
+    assert any(e["to"] == "admin@supportiq.com" for e in escalation_emails)
+    assert all(e["to"] != "alice@supportiq.com" for e in escalation_emails)
+
     # Second customer registers & verifies -> must NOT see Alice's conversation or ticket
     client.post(
         "/api/auth/register",
