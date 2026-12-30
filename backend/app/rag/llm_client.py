@@ -1,6 +1,7 @@
 """Modular LLM client supporting OpenAI and Anthropic Claude with error handling."""
 
 from abc import ABC, abstractmethod
+import sys
 
 import anthropic
 import httpx
@@ -25,11 +26,12 @@ _resolved_gemini_model: str | None = None
 
 def _score_gemini_model(name: str) -> tuple[int, str]:
     lower = name.lower()
-    if "flash-latest" in lower:
+    is_unstable = any(tag in lower for tag in ("exp", "preview", "customtools", "thinking"))
+    if "flash-lite" in lower and not is_unstable:
         return (0, lower)
-    if "flash" in lower and "lite" not in lower and "exp" not in lower and "preview" not in lower:
+    if "flash-latest" in lower:
         return (1, lower)
-    if "flash-lite" in lower and "exp" not in lower:
+    if "flash" in lower and not is_unstable:
         return (2, lower)
     if "flash" in lower:
         return (3, lower)
@@ -41,7 +43,7 @@ def _discover_gemini_models(api_key: str) -> list[str]:
         resp = httpx.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
             headers={"x-goog-api-key": api_key},
-            timeout=15.0,
+            timeout=6.0,
         )
         resp.raise_for_status()
         models = resp.json().get("models") or []
@@ -113,12 +115,12 @@ class OpenAILLMClient(BaseLLMClient):
                     url,
                     headers=headers,
                     json={**base_payload, "generationConfig": cfg},
-                    timeout=12.0,
+                    timeout=8.0,
                 )
                 last_status = resp.status_code
                 if resp.status_code == 400 and "thinkingConfig" in cfg:
                     continue
-                if resp.status_code in {404, 429}:
+                if resp.status_code in {404, 429, 503}:
                     return None, resp.status_code, httpx.HTTPStatusError(
                         f"HTTP {resp.status_code} for model {model_name}",
                         request=resp.request,
@@ -133,6 +135,8 @@ class OpenAILLMClient(BaseLLMClient):
                     if text:
                         return text, resp.status_code, None
                 last_err = LLMServiceError(f"Gemini model {model_name} returned an empty response.")
+            except httpx.TimeoutException as exc:
+                return None, 408, exc
             except Exception as exc:
                 last_err = exc
         return None, last_status, last_err
@@ -152,6 +156,7 @@ class OpenAILLMClient(BaseLLMClient):
             text, status_code, err = self._call_native_gemini_model(candidate, system_prompt, user_prompt)
             if text:
                 _resolved_gemini_model = candidate
+                print(f"[SupportIQ Gemini] selected={candidate}", file=sys.stderr, flush=True)
                 return text
             last_err = err
             if status_code == 403:
@@ -165,6 +170,7 @@ class OpenAILLMClient(BaseLLMClient):
             text, _, err = self._call_native_gemini_model(candidate, system_prompt, user_prompt)
             if text:
                 _resolved_gemini_model = candidate
+                print(f"[SupportIQ Gemini] discovered={candidate}", file=sys.stderr, flush=True)
                 return text
             last_err = err
 

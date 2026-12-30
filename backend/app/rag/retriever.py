@@ -29,8 +29,12 @@ class RetrievedChunk:
     score: float
 
 
+def _extract_query_tokens(query: str) -> set[str]:
+    return {t for t in TOKEN_RE.findall(query.lower()) if t not in STOP_WORDS}
+
+
 def _lexical_overlap_score(query: str, text: str) -> float:
-    q_tokens = {t for t in TOKEN_RE.findall(query.lower()) if t not in STOP_WORDS}
+    q_tokens = _extract_query_tokens(query)
     if not q_tokens:
         return 0.0
     t_tokens = set(TOKEN_RE.findall(text.lower()))
@@ -61,10 +65,15 @@ class KnowledgeRetriever:
             return []
 
         scored: list[RetrievedChunk] = []
+        has_meaningful_terms = bool(_extract_query_tokens(query))
         for item in candidates:
             meta = item["metadata"]
             semantic_score = item["score"]
             lexical_score = _lexical_overlap_score(query, item["text"]) if rerank else 0.0
+            # Dense embeddings (e.g. Gemini 3072-dim) often yield ~0.50-0.70 cosine similarity
+            # on completely unrelated questions; require keyword overlap unless semantic match is strong.
+            if rerank and has_meaningful_terms and lexical_score == 0.0 and semantic_score < 0.78:
+                continue
             combined = round((0.75 * semantic_score) + (0.25 * lexical_score), 4) if rerank else semantic_score
             if combined < threshold:
                 continue

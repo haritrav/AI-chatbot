@@ -81,7 +81,7 @@ def run_support_rag_pipeline(
             answer=in_guard.refusal_message or "I cannot process that request.",
             citations=[],
             guardrail_status=in_guard.status,
-            needs_escalation=False,
+            needs_escalation=(in_guard.status == "off_topic"),
             latency_ms=elapsed,
             retrieved_chunks=[],
         )
@@ -123,9 +123,8 @@ def run_support_rag_pipeline(
         elapsed = int((time.perf_counter() - start) * 1000)
         return RAGPipelineResult(
             answer=(
-                "I couldn't find verified information in our official knowledge base to answer that question accurately. "
-                "If this is related to your account or requires further assistance, please click 'Escalate to Human Support' "
-                "and our team will review it right away."
+                "I do not know anything related to that question because it is not covered in our official knowledge base. "
+                "Please click 'Escalate to Human Support' to ask a human support agent for assistance."
             ),
             citations=[],
             guardrail_status="escalated",

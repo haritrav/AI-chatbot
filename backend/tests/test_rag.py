@@ -341,6 +341,19 @@ def test_all_supported_formats_validation_security_and_rag_boundaries(
     assert uncovered.status_code == 200
     assert uncovered.json()["needs_escalation"] is True
     assert uncovered.json()["citations"] == []
+    assert "do not know" in uncovered.json()["assistant_message"]["content"].lower()
+    assert "escalate to human support" in uncovered.json()["assistant_message"]["content"].lower()
+
+    unrelated_owner = client.post(
+        "/api/chat",
+        headers=customer_headers,
+        json={"message": "who is the owner of this chatbot"},
+    )
+    assert unrelated_owner.status_code == 200
+    assert unrelated_owner.json()["needs_escalation"] is True
+    assert unrelated_owner.json()["citations"] == []
+    assert "do not know" in unrelated_owner.json()["assistant_message"]["content"].lower()
+    assert "escalate to human support" in unrelated_owner.json()["assistant_message"]["content"].lower()
 
 
 def test_seed_sample_documents_endpoint(

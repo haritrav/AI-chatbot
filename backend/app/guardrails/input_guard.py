@@ -147,9 +147,9 @@ def evaluate_input_guardrails(raw_message: str) -> InputGuardResult:
             sanitized_text=normalized,
             reason="off_topic",
             refusal_message=(
-                "I'm SupportIQ, your customer support assistant. I can only help with company "
-                "products, orders, deliveries, refunds, policies, and account support. "
-                "How can I help you with your support needs today?"
+                "I do not know anything related to that topic in our official knowledge base. "
+                "I can only help with company products, orders, deliveries, refunds, policies, and account support. "
+                "Please click 'Escalate to Human Support' if you would like a human support agent to assist you."
             ),
         )
 
