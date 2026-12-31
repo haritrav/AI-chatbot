@@ -25,10 +25,20 @@ class EmailService:
         settings = get_settings()
         settings.require_smtp_credentials()
 
+        sender = settings.EMAIL_FROM.strip()
+        from_header = sender if "<" in sender else f"SupportIQ <{sender}>"
+
         msg = EmailMessage()
         msg["Subject"] = subject
-        msg["From"] = settings.EMAIL_FROM
+        msg["From"] = from_header
         msg["To"] = to_email
+        reply_to_candidates = [
+            addr.strip()
+            for addr in settings.SUPPORT_NOTIFICATION_EMAIL.split(",")
+            if addr.strip()
+        ]
+        if reply_to_candidates:
+            msg["Reply-To"] = reply_to_candidates[0]
         msg.set_content(text_body)
         msg.add_alternative(html_body, subtype="html")
 

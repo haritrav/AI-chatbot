@@ -222,3 +222,44 @@ def test_cross_origin_csrf_hydration_and_enforcement(client: TestClient, sent_em
     # Cookie-authenticated POST with fetched X-CSRF-Token succeeds
     good_refresh = client.post("/api/auth/refresh", headers={"X-CSRF-Token": fetched_csrf})
     assert good_refresh.status_code == 200
+
+
+def test_smtp_email_headers_from_and_reply_to(test_env, monkeypatch):
+    import smtplib
+    from app.config import get_settings
+    from app.services.email_service import EmailService
+
+    monkeypatch.setenv("EMAIL_FROM", "admin@supportiq.com")
+    monkeypatch.setenv("SUPPORT_NOTIFICATION_EMAIL", "admin@supportiq.com")
+    get_settings.cache_clear()
+
+    sent_messages = []
+
+    class DummySMTP:
+        def __init__(self, host, port, timeout=15):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def starttls(self):
+            pass
+
+        def login(self, user, password):
+            self.logged_in_user = user
+
+        def send_message(self, msg):
+            sent_messages.append(msg)
+
+    monkeypatch.setattr(smtplib, "SMTP", DummySMTP)
+    try:
+        EmailService().send_verification_email("newuser@example.com", "New User", "token-1234567890")
+        assert len(sent_messages) == 1
+        assert sent_messages[0]["From"] == "SupportIQ <admin@supportiq.com>"
+        assert sent_messages[0]["Reply-To"] == "admin@supportiq.com"
+        assert sent_messages[0]["To"] == "newuser@example.com"
+    finally:
+        get_settings.cache_clear()
