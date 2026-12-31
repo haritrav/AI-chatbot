@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardShell } from "@/components/DashboardShell";
+import { ConversationFeedbackCard } from "@/components/ConversationFeedbackCard";
 import { ApiError, apiRequest, downloadAuthenticatedFile } from "@/services/api";
 import type {
   ChatMessage,
@@ -49,6 +50,7 @@ function ChatWorkspace() {
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [needsEscalation, setNeedsEscalation] = useState(false);
+  const [activeConvDetail, setActiveConvDetail] = useState<ConversationDetail | null>(null);
 
   // Source citation modal
   const [sourceModalDoc, setSourceModalDoc] = useState<KnowledgeDocument | null>(null);
@@ -81,6 +83,7 @@ function ChatWorkspace() {
     try {
       const detail = await apiRequest<ConversationDetail>(`/api/conversations/${convId}`);
       setActiveConvId(detail.id);
+      setActiveConvDetail(detail);
       setMessages(detail.messages);
       setNeedsEscalation(
         detail.messages.some((m) => m.guardrail_status === "escalated")
@@ -107,6 +110,7 @@ function ChatWorkspace() {
 
   function startNewChat() {
     setActiveConvId(null);
+    setActiveConvDetail(null);
     setMessages([]);
     setNeedsEscalation(false);
     setCreatedTicketNumber(null);
@@ -142,6 +146,22 @@ function ChatWorkspace() {
         }),
       });
       setActiveConvId(res.conversation_id);
+      setActiveConvDetail((prev) =>
+        prev && prev.id === res.conversation_id
+          ? prev
+          : {
+              id: res.conversation_id,
+              user_id: res.user_message.conversation_id,
+              title: res.conversation_title,
+              status: res.needs_escalation ? "escalated" : "active",
+              rating: null,
+              feedback_comment: null,
+              feedback_submitted_at: null,
+              created_at: res.user_message.created_at,
+              updated_at: res.assistant_message.created_at,
+              messages: [res.user_message, res.assistant_message],
+            }
+      );
       setMessages((prev) => [
         ...prev.filter((m) => m.id !== optimisticUser.id),
         res.user_message,
@@ -261,7 +281,11 @@ function ChatWorkspace() {
       </aside>
 
       {/* Chat Area */}
-      <section className="flex min-h-0 flex-col rounded-2xl border border-slate-200 bg-white shadow-xs lg:col-span-9">
+      <section
+        className={`flex min-h-0 flex-col rounded-2xl border border-slate-200 bg-white shadow-xs ${
+          activeConvId && messages.length > 0 ? "lg:col-span-6" : "lg:col-span-9"
+        }`}
+      >
         {/* Chat Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -509,6 +533,24 @@ function ChatWorkspace() {
           </div>
         </form>
       </section>
+
+      {/* Feedback Column */}
+      {activeConvId && messages.length > 0 && (
+        <aside className="flex flex-col gap-3 lg:col-span-3">
+          <ConversationFeedbackCard
+            conversationId={activeConvId}
+            initialRating={activeConvDetail?.rating}
+            initialComment={activeConvDetail?.feedback_comment}
+            initialSubmittedAt={activeConvDetail?.feedback_submitted_at}
+            conversationStatus={activeConvDetail?.status}
+            closeOnSubmit={true}
+            onSubmitted={(updated) => {
+              setActiveConvDetail(updated);
+              loadConversations();
+            }}
+          />
+        </aside>
+      )}
 
       {/* Source Modal */}
       {(sourceModalDoc || loadingSource) && (

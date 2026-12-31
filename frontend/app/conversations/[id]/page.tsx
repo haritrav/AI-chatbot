@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardShell } from "@/components/DashboardShell";
+import { ConversationFeedbackCard } from "@/components/ConversationFeedbackCard";
 import { ApiError, apiRequest, downloadAuthenticatedFile } from "@/services/api";
 import type { Citation, ConversationDetail, KnowledgeDocument } from "@/types";
 
@@ -192,6 +193,18 @@ export default function ConversationDetailPage() {
               </div>
             </div>
           ) : null}
+
+          {detail && (
+            <ConversationFeedbackCard
+              conversationId={detail.id}
+              initialRating={detail.rating}
+              initialComment={detail.feedback_comment}
+              initialSubmittedAt={detail.feedback_submitted_at}
+              conversationStatus={detail.status}
+              closeOnSubmit={true}
+              onSubmitted={(updated) => setDetail(updated)}
+            />
+          )}
         </div>
 
         {(sourceModalDoc || loadingSource) && (

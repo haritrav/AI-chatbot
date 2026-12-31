@@ -18,13 +18,15 @@ from app.schemas.support import (
     ChatResponse,
     CitationOut,
     ConversationDetailOut,
+    ConversationFeedbackRequest,
     ConversationOut,
     MessageOut,
 )
 from app.security.dependencies import get_current_user
 from app.security.rate_limit import get_client_ip, rate_limiter
+from app.services.audit_service import record_audit_log
 from app.services.document_service import document_service
-from app.services.security_service import build_dedup_key, security_service
+from app.services.security_service import build_dedup_key, sanitize_security_text, security_service
 
 router = APIRouter(prefix="/api", tags=["Chat & Conversations"])
 
@@ -221,6 +223,9 @@ def list_conversations(
                 user_id=conv.user_id,
                 title=conv.title,
                 status=conv.status,
+                rating=conv.rating,
+                feedback_comment=conv.feedback_comment,
+                feedback_submitted_at=conv.feedback_submitted_at,
                 created_at=conv.created_at,
                 updated_at=conv.updated_at,
                 last_message_preview=preview,
@@ -267,6 +272,85 @@ def get_conversation(
         user_id=conversation.user_id,
         title=conversation.title,
         status=conversation.status,
+        rating=conversation.rating,
+        feedback_comment=conversation.feedback_comment,
+        feedback_submitted_at=conversation.feedback_submitted_at,
+        created_at=conversation.created_at,
+        updated_at=conversation.updated_at,
+        messages=[MessageOut.model_validate(m) for m in msgs],
+    )
+
+
+@router.post("/conversations/{conversation_id}/feedback", response_model=ConversationDetailOut)
+def submit_conversation_feedback(
+    conversation_id: UUID,
+    payload: ConversationFeedbackRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    conversation = db.get(Conversation, conversation_id)
+    if not conversation or conversation.user_id != current_user.id:
+        if conversation and conversation.user_id != current_user.id and current_user.role != "admin":
+            security_service.record_event(
+                db,
+                user_id=current_user.id,
+                session_id=str(current_user.id),
+                ip_address=get_client_ip(request),
+                event_type="unauthorized_information_access",
+                activity_classification="malicious",
+                detection_reason="Customer attempted to submit feedback for another customer's conversation.",
+                action_taken="blocked_cross_customer_access",
+                details={"target_conversation_id": str(conversation_id)},
+            )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found.",
+        )
+
+    now = datetime.now(timezone.utc)
+    conversation.rating = payload.rating
+    conversation.feedback_comment = (
+        sanitize_security_text(payload.feedback_comment, max_len=1500)
+        if payload.feedback_comment
+        else None
+    )
+    conversation.feedback_submitted_at = now
+    if payload.close_conversation and conversation.status == "active":
+        conversation.status = "closed"
+    conversation.updated_at = now
+    db.commit()
+    db.refresh(conversation)
+
+    record_audit_log(
+        db,
+        actor_id=current_user.id,
+        action="conversation_feedback_submitted",
+        target_type="conversation",
+        target_id=str(conversation.id),
+        details={
+            "rating": conversation.rating,
+            "has_comment": bool(conversation.feedback_comment),
+            "status": conversation.status,
+        },
+        ip_address=get_client_ip(request),
+    )
+
+    msgs = list(
+        db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation.id)
+            .order_by(Message.created_at.asc())
+        )
+    )
+    return ConversationDetailOut(
+        id=conversation.id,
+        user_id=conversation.user_id,
+        title=conversation.title,
+        status=conversation.status,
+        rating=conversation.rating,
+        feedback_comment=conversation.feedback_comment,
+        feedback_submitted_at=conversation.feedback_submitted_at,
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
         messages=[MessageOut.model_validate(m) for m in msgs],

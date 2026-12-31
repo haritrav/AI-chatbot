@@ -59,6 +59,9 @@ class ConversationOut(BaseModel):
     user_id: UUID
     title: str
     status: str
+    rating: int | None = None
+    feedback_comment: str | None = None
+    feedback_submitted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     last_message_preview: str | None = None
@@ -72,9 +75,26 @@ class ConversationDetailOut(BaseModel):
     user_id: UUID
     title: str
     status: str
+    rating: int | None = None
+    feedback_comment: str | None = None
+    feedback_submitted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     messages: list[MessageOut]
+
+
+class ConversationFeedbackRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    feedback_comment: str | None = Field(default=None, max_length=1500)
+    close_conversation: bool = True
+
+    @field_validator("feedback_comment")
+    @classmethod
+    def clean_feedback_comment(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class DocumentOut(BaseModel):

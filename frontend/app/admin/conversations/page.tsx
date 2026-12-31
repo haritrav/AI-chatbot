@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Loader2, MessageSquare, Search, X } from "lucide-react";
+import { Loader2, MessageSquare, Search, Star, X } from "lucide-react";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardShell } from "@/components/DashboardShell";
 import { ApiError, apiRequest } from "@/services/api";
@@ -126,19 +126,32 @@ export default function AdminConversationsPage() {
                         {item.customer_name} ({item.customer_email}) • {item.message_count} messages
                       </p>
                     </div>
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${
-                        item.status === "escalated"
-                          ? "bg-amber-50 text-amber-800"
-                          : "bg-slate-100 text-slate-700"
-                      }`}
-                    >
-                      {item.status}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {item.rating && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                          {item.rating}/5
+                        </span>
+                      )}
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${
+                          item.status === "escalated"
+                            ? "bg-amber-50 text-amber-800"
+                            : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
                   </div>
                   {item.last_message_preview && (
                     <p className="mt-2 truncate text-xs text-slate-600">
                       {item.last_message_preview}
+                    </p>
+                  )}
+                  {item.feedback_comment && (
+                    <p className="mt-1.5 text-xs italic text-slate-500">
+                      Feedback: &ldquo;{item.feedback_comment}&rdquo;
                     </p>
                   )}
                 </div>
@@ -161,6 +174,16 @@ export default function AdminConversationsPage() {
                 </button>
               </div>
               <div className="max-h-[68vh] space-y-3 overflow-y-auto p-6">
+                {selected.rating && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950">
+                    <p className="font-semibold">
+                      Customer Rating: {selected.rating} / 5
+                    </p>
+                    {selected.feedback_comment && (
+                      <p className="mt-1 italic">&ldquo;{selected.feedback_comment}&rdquo;</p>
+                    )}
+                  </div>
+                )}
                 {selected.messages.map((m) => (
                   <div
                     key={m.id}

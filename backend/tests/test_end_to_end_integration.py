@@ -262,3 +262,70 @@ def test_unhandled_error_preserves_cors_headers():
     assert res.status_code == 500
     assert res.headers.get("access-control-allow-origin") == "http://localhost:3000"
     assert "Internal server error" in res.json()["detail"]
+
+
+def test_conversation_feedback_and_rating_lifecycle(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    customer_headers: dict[str, str],
+):
+    pdf_bytes = build_minimal_pdf(["Refund Policy\nCustomers can request a refund within 30 days of purchase."])
+    assert (
+        client.post(
+            "/api/documents/upload",
+            headers=admin_headers,
+            data={"title": "Refund Policy"},
+            files={"file": ("refund_policy.pdf", pdf_bytes, "application/pdf")},
+        ).status_code
+        == 201
+    )
+
+    chat_res = client.post(
+        "/api/chat",
+        headers=customer_headers,
+        json={"message": "How can I request a refund?"},
+    )
+    assert chat_res.status_code == 200
+    conv_id = chat_res.json()["conversation_id"]
+
+    # Out-of-range rating rejected cleanly
+    invalid = client.post(
+        f"/api/conversations/{conv_id}/feedback",
+        headers=customer_headers,
+        json={"rating": 6, "feedback_comment": "Too high"},
+    )
+    assert invalid.status_code == 422
+
+    # Valid feedback saves rating, comment, submitted_at, and closes active conversation
+    fb = client.post(
+        f"/api/conversations/{conv_id}/feedback",
+        headers=customer_headers,
+        json={
+            "rating": 5,
+            "feedback_comment": "Quick and clear answer with exact citations!",
+            "close_conversation": True,
+        },
+    )
+    assert fb.status_code == 200
+    body = fb.json()
+    assert body["rating"] == 5
+    assert body["feedback_comment"] == "Quick and clear answer with exact citations!"
+    assert body["feedback_submitted_at"] is not None
+    assert body["status"] == "closed"
+
+    # Persisted across customer list/detail and admin monitoring endpoints
+    cust_list = client.get("/api/conversations", headers=customer_headers).json()
+    assert cust_list[0]["rating"] == 5
+    assert cust_list[0]["feedback_comment"] == "Quick and clear answer with exact citations!"
+
+    admin_list = client.get("/api/admin/conversations", headers=admin_headers).json()
+    assert admin_list[0]["rating"] == 5
+    assert admin_list[0]["feedback_comment"] == "Quick and clear answer with exact citations!"
+
+    # Another customer/admin cannot submit feedback on another user's conversation via customer endpoint
+    cross = client.post(
+        f"/api/conversations/{conv_id}/feedback",
+        headers=admin_headers,
+        json={"rating": 1, "feedback_comment": "Hijack"},
+    )
+    assert cross.status_code == 404
