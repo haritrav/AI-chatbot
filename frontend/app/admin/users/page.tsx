@@ -57,6 +57,21 @@ export default function AdminUsersPage() {
     }
   }
 
+  async function restoreAccess(target: User) {
+    try {
+      await apiRequest(`/api/admin/security/users/${target.id}/restore`, {
+        method: "POST",
+        body: JSON.stringify({
+          reason: "Access restored from Admin User Management.",
+          resolve_events: true,
+        }),
+      });
+      await loadUsers(query);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to restore user access.");
+    }
+  }
+
   return (
     <ProtectedRoute requiredRole="admin">
       <DashboardShell
@@ -116,7 +131,22 @@ export default function AdminUsersPage() {
                   <tbody className="divide-y divide-slate-100">
                     {users.map((u) => {
                       const isSelf = u.id === currentAdmin?.id;
-                      return (
+                      async function restoreAccess(target: User) {
+    try {
+      await apiRequest(`/api/admin/security/users/${target.id}/restore`, {
+        method: "POST",
+        body: JSON.stringify({
+          reason: "Access restored from Admin User Management.",
+          resolve_events: true,
+        }),
+      });
+      await loadUsers(query);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to restore user access.");
+    }
+  }
+
+  return (
                         <tr key={u.id}>
                           <td className="px-5 py-3.5">
                             <p className="font-semibold text-navy-900">{u.full_name}</p>
@@ -147,15 +177,30 @@ export default function AdminUsersPage() {
                           <td className="px-5 py-3.5 text-xs">
                             <span
                               className={`rounded-full px-2.5 py-1 font-semibold ${
-                                u.is_active
-                                  ? "bg-blue-50 text-blue-800"
-                                  : "bg-rose-50 text-rose-700"
+                                !u.is_active
+                                  ? "bg-rose-50 text-rose-700"
+                                  : u.restricted_until && new Date(u.restricted_until) > new Date()
+                                  ? "bg-amber-50 text-amber-800"
+                                  : "bg-blue-50 text-blue-800"
                               }`}
                             >
-                              {u.is_active ? "Active" : "Disabled"}
+                              {!u.is_active
+                                ? "Disabled"
+                                : u.restricted_until && new Date(u.restricted_until) > new Date()
+                                ? "Restricted"
+                                : "Active"}
                             </span>
                           </td>
-                          <td className="px-5 py-3.5 text-right">
+                          <td className="px-5 py-3.5 text-right space-x-2">
+                            {u.restricted_until && new Date(u.restricted_until) > new Date() && (
+                              <button
+                                type="button"
+                                onClick={() => restoreAccess(u)}
+                                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                              >
+                                Restore Access
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={isSelf}

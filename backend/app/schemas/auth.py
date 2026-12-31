@@ -60,6 +60,8 @@ class UserOut(BaseModel):
     role: Literal["customer", "admin"]
     is_verified: bool
     is_active: bool
+    restricted_until: datetime | None = None
+    restriction_reason: str | None = None
     notification_preferences: dict
     created_at: datetime
 

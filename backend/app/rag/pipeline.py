@@ -34,6 +34,9 @@ class RAGPipelineResult:
     needs_escalation: bool
     latency_ms: int
     retrieved_chunks: list[RetrievedChunk]
+    input_reason: str | None = None
+    output_reason: str | None = None
+    indirect_injection_detected: bool = False
 
 
 def _build_rag_prompt(
@@ -84,6 +87,7 @@ def run_support_rag_pipeline(
             needs_escalation=(in_guard.status == "off_topic"),
             latency_ms=elapsed,
             retrieved_chunks=[],
+            input_reason=in_guard.reason,
         )
 
     if in_guard.needs_handoff:
@@ -123,8 +127,8 @@ def run_support_rag_pipeline(
         elapsed = int((time.perf_counter() - start) * 1000)
         return RAGPipelineResult(
             answer=(
-                "I do not know anything related to that question because it is not covered in our official knowledge base. "
-                "Please click 'Escalate to Human Support' to ask a human support agent for assistance."
+                "I do not know anything related to that question because I couldn't find verified information in our official knowledge base. "
+                "Would you like me to help create a support ticket, or click 'Escalate to Human Support' to ask a human support agent?"
             ),
             citations=[],
             guardrail_status="escalated",
@@ -132,6 +136,8 @@ def run_support_rag_pipeline(
             latency_ms=elapsed,
             retrieved_chunks=[],
         )
+
+    indirect_injection_detected = any(c.indirect_injection_sanitized for c in chunks)
 
     # 3. Construct structured RAG prompt & call LLM
     user_prompt = _build_rag_prompt(
@@ -174,4 +180,7 @@ def run_support_rag_pipeline(
         needs_escalation=out_guard.needs_escalation,
         latency_ms=elapsed,
         retrieved_chunks=chunks,
+        input_reason=in_guard.reason,
+        output_reason=out_guard.reason,
+        indirect_injection_detected=indirect_injection_detected,
     )

@@ -28,6 +28,7 @@ from app.security.dependencies import (
 )
 from app.security.rate_limit import get_client_ip, rate_limiter
 from app.services.auth_service import auth_service
+from app.services.security_service import security_service
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
@@ -144,7 +145,20 @@ def login(
 ):
     settings = get_settings()
     ip = get_client_ip(request)
-    rate_limiter.check(f"auth:login:{ip}", settings.AUTH_RATE_LIMIT_PER_MINUTE)
+    try:
+        rate_limiter.check(f"auth:login:{ip}", settings.AUTH_RATE_LIMIT_PER_MINUTE)
+    except HTTPException:
+        security_service.record_event(
+            db,
+            session_id=str(payload.email).lower(),
+            ip_address=ip,
+            event_type="unusual_request_frequency",
+            activity_classification="suspicious",
+            detection_reason="Excessive login requests exceeded authentication rate limit.",
+            action_taken="rate_limited",
+            details={"endpoint": "/api/auth/login"},
+        )
+        raise
 
     user, access_token, refresh_token, csrf_token, refresh_max_age = auth_service.authenticate_user(
         db,

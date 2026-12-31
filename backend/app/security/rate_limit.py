@@ -24,7 +24,7 @@ class SlidingWindowRateLimiter:
             if len(dq) >= max_requests:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Too many requests. Please wait a moment and try again.",
+                    detail="Too many requests have been submitted. Please wait a moment before trying again.",
                 )
             dq.append(now)
 

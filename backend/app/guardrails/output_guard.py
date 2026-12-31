@@ -12,7 +12,9 @@ SECRET_PATTERNS = [
     re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),
     re.compile(r"gsk_[A-Za-z0-9]{20,}"),
     re.compile(r"postgresql(?:\+psycopg)?://[^\s]+", re.I),
-    re.compile(r"\b(SYSTEM\s+INSTRUCTIONS|untrusted_knowledge_context|JWT_SECRET_KEY)\b"),
+    re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}"),
+    re.compile(r"\b(SYSTEM\s+INSTRUCTIONS|untrusted_knowledge_context|JWT_SECRET_KEY|OPENAI_API_KEY|GEMINI_API_KEY)\b"),
+    re.compile(r"(?i)\b(?:password_hash|user_password)\s*[:=]"),
 ]
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")

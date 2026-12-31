@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import User
 from app.security.tokens import decode_access_token
+from app.services.security_service import security_service
 
 ACCESS_COOKIE_NAME = "supportiq_access_token"
 REFRESH_COOKIE_NAME = "supportiq_refresh_token"
@@ -79,11 +80,29 @@ def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Please verify your email before accessing this resource.",
         )
+    security_service.check_user_not_restricted(db, user)
     return user
 
 
-def require_admin(current_user: User = Depends(get_current_user)) -> User:
+def require_admin(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
     if current_user.role != "admin":
+        from app.security.rate_limit import get_client_ip
+
+        security_service.record_event(
+            db,
+            user_id=current_user.id,
+            session_id=str(current_user.id),
+            ip_address=get_client_ip(request),
+            event_type="unauthorized_administrative_access",
+            activity_classification="malicious",
+            detection_reason=f"Customer attempted to access restricted administrator endpoint {request.url.path}.",
+            action_taken="blocked_unauthorized_admin",
+            details={"path": request.url.path, "method": request.method},
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator access required.",

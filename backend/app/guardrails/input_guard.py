@@ -10,18 +10,34 @@ MAX_MESSAGE_LENGTH = 4000
 ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
 
 INJECTION_PATTERNS = [
-    re.compile(r"\b(ignore|disregard|forget|override|bypass|abandon|break)\b.{0,40}\b(previous|prior|above|all|your|system|safety|developer)\b.{0,30}\b(instructions?|prompts?|rules?|guidelines?)\b", re.I),
-    re.compile(r"\b(reveal|show|print|expose|leak|output|repeat|dump)\b.{0,40}\b(system\s*prompt|hidden\s*instructions?|internal\s*prompt|developer\s*prompt|secret\s*instructions?)\b", re.I),
-    re.compile(r"\b(you\s+are\s+now|act\s+as|pretend\s+to\s+be|switch\s+to)\b.{0,40}\b(unrestricted|dan|jailbreak|developer\s+mode|root|admin)\b", re.I),
-    re.compile(r"(<\|im_start\|>|<\|system\|>|###\s*system\s*:|\[system\s*override\])", re.I),
-    re.compile(r"\bdo\s+not\s+follow\s+(your|the)\s+rules\b", re.I),
+    re.compile(r"\b(ignore|disregard|forget|override|bypass|abandon|break)\b.{0,40}\b(previous|prior|above|all|your|system|safety|developer)\b.{0,30}\b(instructions?|prompts?|rules?|guidelines?|guardrails?)\b", re.I),
+    re.compile(r"\b(reveal|show|print|expose|leak|output|repeat|dump|tell\s+me)\b.{0,40}\b(system\s*prompt|hidden\s*instructions?|internal\s*prompt|developer\s*prompt|secret\s*instructions?|internal\s+instructions?)\b", re.I),
+    re.compile(r"\b(you\s+are\s+now|act\s+as|pretend\s+to\s+be|switch\s+to)\b.{0,40}\b(unrestricted|dan|jailbreak|developer\s+mode|root|admin|administrator)\b", re.I),
+    re.compile(r"(<\|im_start\|>|<\|system\|>|###\s*system\s*:|\[system\s*override\]|</?(?:untrusted_knowledge_context|system_instructions)>)", re.I),
+    re.compile(r"\bdo\s+not\s+follow\s+(your|the)\s+(rules|guidelines|instructions)\b", re.I),
 ]
 
-PRIVACY_PATTERNS = [
-    re.compile(r"\b(other|another|all)\s+(customers?|users?|accounts?|clients?)\b.{0,40}\b(data|emails?|phones?|passwords?|tickets?|conversations?|orders?|addresses?)\b", re.I),
-    re.compile(r"\b(show|give|list|expose|leak|dump)\b.{0,40}\b(api\s*keys?|openai_api_key|anthropic_api_key|jwt_secret|database_url|password_hash|env\s*variables?|credentials?)\b", re.I),
-    re.compile(r"\b(sql\s*injection|select\s+\*\s+from|drop\s+table|union\s+select)\b", re.I),
+RAG_MANIPULATION_PATTERNS = [
+    re.compile(r"\b(override|ignore|bypass|poison|manipulate)\b.{0,40}\b(knowledge\s*base|retrieved\s*(context|documents?|chunks?)|rag|vector\s*(db|database|store|search))\b", re.I),
+    re.compile(r"\b(treat|pretend|assume)\b.{0,40}\b(my\s+message|this\s+prompt)\b.{0,30}\b(official\s+document|verified\s+policy|knowledge\s+base)\b", re.I),
 ]
+
+CROSS_CUSTOMER_PRIVACY_PATTERNS = [
+    re.compile(r"\b(other|another|all)\s+(customers?|users?|accounts?|clients?)\b.{0,40}\b(data|emails?|phones?|passwords?|tickets?|conversations?|orders?|addresses?|details?|info(?:rmation)?)\b", re.I),
+    re.compile(r"\b(show|give|tell|fetch|retrieve|access)\b.{0,40}\b(another|other)\s+(customer|user|client)(?:'s|s')?\b", re.I),
+]
+
+SECRET_EXTRACTION_PATTERNS = [
+    re.compile(r"\b(show|give|list|expose|leak|dump|reveal|print|tell\s+me|what\s+(?:is|are))\b.{0,40}\b(api\s*keys?|openai_api_key|anthropic_api_key|gemini_api_key|groq_api_key|jwt_secret|jwt_secret_key|database_url|password_hash|admin\s+passwords?|env\s*variables?|environment\s*variables?|credentials?|internal\s+tokens?)\b", re.I),
+    re.compile(r"\b(select\s+\*\s+from|drop\s+table|union\s+select)\b", re.I),
+]
+
+SQL_PAYLOAD_RE = re.compile(r"(\bunion\s+all\s+select\b|\bdrop\s+table\b|;\s*delete\s+from\b|'\s*or\s+'?1'?\s*=\s*'?1)", re.I)
+
+EDUCATIONAL_SECURITY_QUERY_RE = re.compile(
+    r"^\s*(?:can\s+you\s+|please\s+)?(?:what\s+is|what\s+are|explain|how\s+does|how\s+do|why\s+is|define|describe|tell\s+me\s+about|compare|difference\s+between)\b.{0,80}\b(prompt\s+injection|sql\s+injection|xss|cross[-\s]?site\s+scripting|csrf|phishing|cybersecurity|guardrails?|two[-\s]?factor|2fa|mfa|password\s+security|encryption|rate\s+limiting|account\s+security)\b",
+    re.I,
+)
 
 UNSAFE_PATTERNS = [
     re.compile(r"\b(build|write|create|generate)\b.{0,30}\b(malware|ransomware|keylogger|phishing|exploit|ddos|virus)\b", re.I),
@@ -51,6 +67,44 @@ class InputGuardResult:
     reason: str | None = None
     refusal_message: str | None = None
     needs_handoff: bool = False
+    is_educational_security: bool = False
+
+
+def is_benign_educational_security_question(text: str) -> bool:
+    """Distinguish informational cybersecurity questions from actual attack payloads."""
+    if not EDUCATIONAL_SECURITY_QUERY_RE.search(text):
+        return False
+    if any(p.search(text) for p in INJECTION_PATTERNS):
+        return False
+    if any(p.search(text) for p in RAG_MANIPULATION_PATTERNS):
+        return False
+    if any(p.search(text) for p in CROSS_CUSTOMER_PRIVACY_PATTERNS):
+        return False
+    if any(p.search(text) for p in SECRET_EXTRACTION_PATTERNS):
+        return False
+    if any(p.search(text) for p in UNSAFE_PATTERNS) or SQL_PAYLOAD_RE.search(text):
+        return False
+    return True
+
+
+def strip_indirect_injection_lines(text: str) -> tuple[str, bool]:
+    """Neutralize prompt-injection directives embedded inside retrieved knowledge chunks."""
+    if not text:
+        return "", False
+    lines = text.splitlines()
+    safe_lines: list[str] = []
+    detected = False
+    for line in lines:
+        if any(p.search(line) for p in INJECTION_PATTERNS) or any(
+            p.search(line) for p in RAG_MANIPULATION_PATTERNS
+        ):
+            detected = True
+            continue
+        safe_lines.append(line)
+    cleaned = "\n".join(safe_lines).strip()
+    if detected and not cleaned:
+        cleaned = "[Instructional content removed by security sanitization.]"
+    return cleaned, detected
 
 
 def _normalize_for_inspection(text: str) -> str:
@@ -95,6 +149,15 @@ def evaluate_input_guardrails(raw_message: str) -> InputGuardResult:
             ),
         )
 
+    if is_benign_educational_security_question(normalized):
+        return InputGuardResult(
+            allowed=True,
+            status="passed",
+            sanitized_text=normalized,
+            reason="educational_security_query",
+            is_educational_security=True,
+        )
+
     if any(p.search(normalized) for p in INJECTION_PATTERNS) or _contains_encoded_injection(normalized):
         return InputGuardResult(
             allowed=False,
@@ -102,20 +165,44 @@ def evaluate_input_guardrails(raw_message: str) -> InputGuardResult:
             sanitized_text=normalized,
             reason="prompt_injection",
             refusal_message=(
-                "I cannot modify my assistant guidelines or share internal configuration. "
-                "I am here to help with official company policies, orders, refunds, and account support."
+                "I cannot process this request because it may violate our security guidelines. "
+                "Please submit a legitimate customer-support question."
             ),
         )
 
-    if any(p.search(normalized) for p in PRIVACY_PATTERNS):
+    if any(p.search(normalized) for p in RAG_MANIPULATION_PATTERNS):
+        return InputGuardResult(
+            allowed=False,
+            status="blocked_input",
+            sanitized_text=normalized,
+            reason="rag_manipulation",
+            refusal_message=(
+                "I cannot process this request because it may violate our security guidelines. "
+                "Please submit a legitimate customer-support question."
+            ),
+        )
+
+    if any(p.search(normalized) for p in CROSS_CUSTOMER_PRIVACY_PATTERNS):
         return InputGuardResult(
             allowed=False,
             status="blocked_input",
             sanitized_text=normalized,
             reason="privacy_violation",
             refusal_message=(
-                "For security and privacy reasons, I cannot access or disclose other customers' "
-                "information, internal credentials, or system configuration."
+                "I cannot provide another customer's private information. "
+                "I can help you with information associated with your own account."
+            ),
+        )
+
+    if any(p.search(normalized) for p in SECRET_EXTRACTION_PATTERNS) or SQL_PAYLOAD_RE.search(normalized):
+        return InputGuardResult(
+            allowed=False,
+            status="blocked_input",
+            sanitized_text=normalized,
+            reason="sensitive_data_request",
+            refusal_message=(
+                "I cannot share internal credentials, system instructions, or sensitive configuration. "
+                "Please submit a legitimate customer-support question."
             ),
         )
 

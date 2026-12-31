@@ -89,6 +89,19 @@ class Settings(BaseSettings):
     AUTH_RATE_LIMIT_PER_MINUTE: int = 20
     CHAT_RATE_LIMIT_PER_MINUTE: int = 30
 
+    # Suspicious Activity Detection & Risk Scoring
+    SECURITY_RISK_UNUSUAL_FREQUENCY: int = 10
+    SECURITY_RISK_FAILED_LOGIN: int = 20
+    SECURITY_RISK_PROMPT_INJECTION: int = 25
+    SECURITY_RISK_RESTRICTION_BYPASS: int = 25
+    SECURITY_RISK_UNAUTHORIZED_ACCESS: int = 30
+    SECURITY_RISK_UNAUTHORIZED_ADMIN: int = 40
+    SECURITY_DECAY_HALF_LIFE_HOURS: int = 24
+    SECURITY_EVENT_RETENTION_DAYS: int = 90
+    SECURITY_DEDUP_WINDOW_SECONDS: int = 120
+    SECURITY_FAILED_LOGIN_LOCKOUT_THRESHOLD: int = 5
+    SECURITY_TEMP_RESTRICTION_MINUTES: int = 15
+
     @field_validator("CORS_ORIGINS")
     @classmethod
     def validate_cors_origins(cls, value: str) -> str:

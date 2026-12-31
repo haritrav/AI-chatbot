@@ -18,6 +18,7 @@ from app.security.passwords import hash_password, validate_password_strength, ve
 from app.security.tokens import create_access_token, generate_opaque_token, hash_opaque_token
 from app.services.audit_service import record_audit_log
 from app.services.email_service import email_service, mask_email
+from app.services.security_service import build_dedup_key, security_service
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -218,6 +219,63 @@ class AuthService:
 
         # Generic credential failure message to reduce account enumeration
         if not user or not verify_password(password, user.password_hash):
+            recent_failures = security_service.count_recent_failed_logins(
+                db, email=normalized_email, ip_address=ip_address, window_minutes=15
+            )
+            attempt_num = recent_failures + 1
+            email_prefix = build_dedup_key("email", normalized_email)[:16]
+            if attempt_num >= 2:
+                security_service.record_event(
+                    db,
+                    user_id=user.id if user else None,
+                    session_id=str(user.id) if user else normalized_email,
+                    ip_address=ip_address,
+                    event_type="repeated_failed_login",
+                    activity_classification="malicious"
+                    if attempt_num >= settings.SECURITY_FAILED_LOGIN_LOCKOUT_THRESHOLD
+                    else "suspicious",
+                    detection_reason=(
+                        f"Repeated failed login attempts detected ({attempt_num} failures in 15 minutes)."
+                    ),
+                    action_taken=(
+                        "temporary_restriction"
+                        if attempt_num >= settings.SECURITY_FAILED_LOGIN_LOCKOUT_THRESHOLD and user
+                        else "monitored"
+                    ),
+                    dedup_key=f"{email_prefix}:login:{attempt_num}",
+                    details={"attempt_count": attempt_num},
+                )
+            else:
+                security_service.record_event(
+                    db,
+                    user_id=user.id if user else None,
+                    session_id=str(user.id) if user else normalized_email,
+                    ip_address=ip_address,
+                    event_type="failed_login",
+                    activity_classification="suspicious",
+                    detection_reason="Failed login attempt detected.",
+                    action_taken="monitored",
+                    dedup_key=f"{email_prefix}:login:{attempt_num}",
+                    details={"attempt_count": attempt_num},
+                )
+
+            if user and attempt_num >= settings.SECURITY_FAILED_LOGIN_LOCKOUT_THRESHOLD:
+                security_service.apply_temporary_restriction(
+                    db,
+                    user=user,
+                    minutes=settings.SECURITY_TEMP_RESTRICTION_MINUTES,
+                    reason="Temporary security restriction after repeated failed login attempts.",
+                    actor_id=user.id,
+                    ip_address=ip_address,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        "For your account's security, additional verification or recovery is required before continuing. "
+                        "Please reset your password or wait before trying again."
+                    ),
+                )
+
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password.",
@@ -232,6 +290,7 @@ class AuthService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Please verify your email before logging in.",
             )
+        security_service.check_user_not_restricted(db, user)
 
         access_token = create_access_token(str(user.id), user.role, user.email)
         raw_refresh = generate_opaque_token(48)
@@ -392,6 +451,8 @@ class AuthService:
             )
 
         user.password_hash = hash_password(new_password)
+        user.restricted_until = None
+        user.restriction_reason = None
         record.used_at = now
 
         # Revoke all existing refresh sessions so compromised sessions cannot persist
@@ -399,6 +460,19 @@ class AuthService:
             update(RefreshSession)
             .where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))
             .values(revoked_at=now)
+        )
+        db.commit()
+
+        from app.models.entities import SecurityEvent
+
+        db.execute(
+            update(SecurityEvent)
+            .where(
+                SecurityEvent.user_id == user.id,
+                SecurityEvent.event_type.in_(["failed_login", "repeated_failed_login"]),
+                SecurityEvent.review_status == "pending",
+            )
+            .values(review_status="resolved", investigation_notes="Cleared after legitimate password reset.")
         )
         db.commit()
 

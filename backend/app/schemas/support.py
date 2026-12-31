@@ -225,6 +225,60 @@ class AdminDashboardOut(BaseModel):
     handoff_rate: float
     refusal_rate: float
     recent_audit_logs: list[AuditLogOut] = Field(default_factory=list)
+    security_summary: "SecurityDashboardSummaryOut | None" = None
+
+
+class SecurityDashboardSummaryOut(BaseModel):
+    total_suspicious_events: int
+    low_risk_events: int
+    medium_risk_events: int
+    high_risk_events: int
+    critical_incidents: int
+    blocked_requests: int
+    rate_limited_requests: int
+    events_awaiting_review: int
+    restricted_users_count: int = 0
+
+
+class SecurityEventOut(BaseModel):
+    id: UUID
+    user_id: UUID | None = None
+    user_email: str | None = None
+    user_name: str | None = None
+    session_id: str | None = None
+    ip_address: str | None = None
+    event_type: str
+    activity_classification: str
+    risk_points: int
+    risk_score: int
+    risk_classification: str
+    detection_reason: str
+    action_taken: str
+    review_status: str
+    investigation_notes: str | None = None
+    reviewed_by: UUID | None = None
+    reviewed_at: datetime | None = None
+    details: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class SecurityEventReviewRequest(BaseModel):
+    review_status: Literal["pending", "confirmed", "false_positive", "resolved"]
+    investigation_notes: str | None = Field(default=None, max_length=1000)
+
+
+class SecurityUserRestrictRequest(BaseModel):
+    minutes: int = Field(default=30, ge=1, le=10080)
+    reason: str = Field(min_length=5, max_length=240)
+
+
+class SecurityUserRestoreRequest(BaseModel):
+    reason: str = Field(
+        default="Access restored after administrator security review.",
+        min_length=3,
+        max_length=240,
+    )
+    resolve_events: bool = True
 
 
 class DailyConversationCountOut(BaseModel):

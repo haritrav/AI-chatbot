@@ -11,6 +11,7 @@ from app.models.entities import SupportTicket, TicketNote, User
 from app.schemas.support import TicketCreateRequest, TicketNoteOut, TicketOut, TicketUpdateRequest
 from app.security.dependencies import get_current_user, require_admin
 from app.security.rate_limit import get_client_ip
+from app.services.security_service import security_service
 from app.services.ticket_service import ticket_service
 
 router = APIRouter(prefix="/api/tickets", tags=["Support Tickets"])
@@ -98,6 +99,7 @@ def list_tickets(
 @router.get("/{ticket_id}", response_model=TicketOut)
 def get_ticket(
     ticket_id: UUID,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -105,6 +107,17 @@ def get_ticket(
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Support ticket not found.")
     if current_user.role != "admin" and ticket.user_id != current_user.id:
+        security_service.record_event(
+            db,
+            user_id=current_user.id,
+            session_id=str(current_user.id),
+            ip_address=get_client_ip(request),
+            event_type="unauthorized_information_access",
+            activity_classification="malicious",
+            detection_reason="Customer attempted to view another customer's support ticket.",
+            action_taken="blocked_cross_customer_access",
+            details={"target_ticket_id": str(ticket_id)},
+        )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
     return _serialize_ticket(db, ticket, include_internal=current_user.role == "admin")
 

@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from app.config import get_settings
+from app.guardrails.input_guard import strip_indirect_injection_lines
 from app.rag.vector_store import get_vector_store
 
 
@@ -27,6 +28,7 @@ class RetrievedChunk:
     chunk_id: str
     text: str
     score: float
+    indirect_injection_sanitized: bool = False
 
 
 def _extract_query_tokens(query: str) -> set[str]:
@@ -79,6 +81,7 @@ class KnowledgeRetriever:
                 continue
             raw_page = meta.get("page_number")
             page_num = int(raw_page) if isinstance(raw_page, (int, float)) and int(raw_page) > 0 else None
+            safe_text, indirect_detected = strip_indirect_injection_lines(item["text"])
             scored.append(
                 RetrievedChunk(
                     document_id=str(meta.get("document_id", "")),
@@ -87,8 +90,9 @@ class KnowledgeRetriever:
                     page_number=page_num,
                     source_url=meta.get("source_url") or None,
                     chunk_id=str(meta.get("chunk_id", "")),
-                    text=item["text"],
+                    text=safe_text,
                     score=combined,
+                    indirect_injection_sanitized=indirect_detected,
                 )
             )
 

@@ -8,6 +8,8 @@ export interface User {
   role: UserRole;
   is_verified: boolean;
   is_active: boolean;
+  restricted_until?: string | null;
+  restriction_reason?: string | null;
   notification_preferences: {
     email_ticket_updates?: boolean;
     email_security_alerts?: boolean;
@@ -170,6 +172,41 @@ export interface AdminDashboardStats {
     details: Record<string, unknown>;
     created_at: string;
   }>;
+  security_summary?: SecurityDashboardSummary | null;
+}
+
+export interface SecurityDashboardSummary {
+  total_suspicious_events: number;
+  low_risk_events: number;
+  medium_risk_events: number;
+  high_risk_events: number;
+  critical_incidents: number;
+  blocked_requests: number;
+  rate_limited_requests: number;
+  events_awaiting_review: number;
+  restricted_users_count: number;
+}
+
+export interface SecurityEventItem {
+  id: string;
+  user_id?: string | null;
+  user_email?: string | null;
+  user_name?: string | null;
+  session_id?: string | null;
+  ip_address?: string | null;
+  event_type: string;
+  activity_classification: "safe" | "suspicious" | "malicious" | string;
+  risk_points: number;
+  risk_score: number;
+  risk_classification: "low" | "medium" | "high" | "critical" | string;
+  detection_reason: string;
+  action_taken: string;
+  review_status: "pending" | "confirmed" | "false_positive" | "resolved" | string;
+  investigation_notes?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface AdminAnalytics {

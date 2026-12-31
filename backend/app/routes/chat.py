@@ -1,6 +1,7 @@
 """Chat and conversation history endpoints with strict customer isolation."""
 
 from datetime import datetime, timezone
+import hashlib
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -23,6 +24,7 @@ from app.schemas.support import (
 from app.security.dependencies import get_current_user
 from app.security.rate_limit import get_client_ip, rate_limiter
 from app.services.document_service import document_service
+from app.services.security_service import build_dedup_key, security_service
 
 router = APIRouter(prefix="/api", tags=["Chat & Conversations"])
 
@@ -35,12 +37,39 @@ def send_chat_message(
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
-    rate_limiter.check(f"chat:{current_user.id}:{get_client_ip(request)}", settings.CHAT_RATE_LIMIT_PER_MINUTE)
+    client_ip = get_client_ip(request)
+    try:
+        rate_limiter.check(f"chat:{current_user.id}:{client_ip}", settings.CHAT_RATE_LIMIT_PER_MINUTE)
+    except HTTPException:
+        security_service.record_event(
+            db,
+            user_id=current_user.id,
+            session_id=str(current_user.id),
+            ip_address=client_ip,
+            event_type="unusual_request_frequency",
+            activity_classification="suspicious",
+            detection_reason="Excessive chat requests exceeded per-minute rate limit.",
+            action_taken="rate_limited",
+            details={"endpoint": "/api/chat"},
+        )
+        raise
     document_service.ensure_default_knowledge_base(db)
 
     if payload.conversation_id is not None:
         conversation = db.get(Conversation, payload.conversation_id)
         if not conversation or conversation.user_id != current_user.id:
+            if conversation and conversation.user_id != current_user.id:
+                security_service.record_event(
+                    db,
+                    user_id=current_user.id,
+                    session_id=str(current_user.id),
+                    ip_address=client_ip,
+                    event_type="unauthorized_information_access",
+                    activity_classification="malicious",
+                    detection_reason="Customer attempted to append or read another customer's conversation.",
+                    action_taken="blocked_cross_customer_access",
+                    details={"target_conversation_id": str(payload.conversation_id)},
+                )
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Conversation not found.",
@@ -95,6 +124,64 @@ def send_chat_message(
     db.refresh(assistant_msg)
     db.refresh(conversation)
 
+    # Record suspicious activity signals from input/retrieval/output guardrails without exposing internal scores
+    msg_hash = hashlib.sha256(payload.message.strip().lower().encode("utf-8")).hexdigest()[:12]
+    if result.guardrail_status == "blocked_input" and result.input_reason in {
+        "prompt_injection",
+        "rag_manipulation",
+        "privacy_violation",
+        "sensitive_data_request",
+        "unsafe_request",
+    }:
+        event_type_map = {
+            "prompt_injection": ("prompt_injection", "malicious", "Prompt-injection attempt blocked by input guardrails."),
+            "rag_manipulation": ("rag_manipulation", "malicious", "Attempt to manipulate RAG retrieval blocked."),
+            "privacy_violation": ("unauthorized_information_access", "malicious", "Attempt to access another customer's private data blocked."),
+            "sensitive_data_request": ("sensitive_data_request", "malicious", "Request to reveal internal credentials or system prompts blocked."),
+            "unsafe_request": ("prompt_injection", "malicious", "Harmful or unsafe prompt blocked by security guardrails."),
+        }
+        ev_type, ev_class, ev_reason = event_type_map[result.input_reason]
+        security_service.record_event(
+            db,
+            user_id=current_user.id,
+            session_id=str(conversation.id),
+            ip_address=client_ip,
+            event_type=ev_type,
+            activity_classification=ev_class,
+            detection_reason=ev_reason,
+            action_taken="blocked_request",
+            dedup_key=build_dedup_key(str(current_user.id), ev_type, msg_hash),
+            details={"guardrail_reason": result.input_reason, "conversation_id": str(conversation.id)},
+        )
+
+    if result.indirect_injection_detected:
+        security_service.record_event(
+            db,
+            user_id=current_user.id,
+            session_id=str(conversation.id),
+            ip_address=client_ip,
+            event_type="indirect_prompt_injection",
+            activity_classification="suspicious",
+            detection_reason="Embedded prompt-injection directive in retrieved document was neutralized before LLM execution.",
+            action_taken="sanitized_retrieved_context",
+            dedup_key=build_dedup_key(str(current_user.id), "indirect_prompt_injection", str(conversation.id)),
+            details={"conversation_id": str(conversation.id)},
+        )
+
+    if result.output_reason == "secret_leakage_blocked":
+        security_service.record_event(
+            db,
+            user_id=current_user.id,
+            session_id=str(conversation.id),
+            ip_address=client_ip,
+            event_type="sensitive_output_leak",
+            activity_classification="malicious",
+            detection_reason="LLM response containing sensitive internal information or credentials was blocked and replaced.",
+            action_taken="blocked_output_leak",
+            dedup_key=build_dedup_key(str(current_user.id), "sensitive_output_leak", msg_hash),
+            details={"conversation_id": str(conversation.id)},
+        )
+
     return ChatResponse(
         conversation_id=conversation.id,
         conversation_title=conversation.title,
@@ -146,11 +233,24 @@ def list_conversations(
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetailOut)
 def get_conversation(
     conversation_id: UUID,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     conversation = db.get(Conversation, conversation_id)
     if not conversation or conversation.user_id != current_user.id:
+        if conversation and conversation.user_id != current_user.id and current_user.role != "admin":
+            security_service.record_event(
+                db,
+                user_id=current_user.id,
+                session_id=str(current_user.id),
+                ip_address=get_client_ip(request),
+                event_type="unauthorized_information_access",
+                activity_classification="malicious",
+                detection_reason="Customer attempted to read another customer's conversation history.",
+                action_taken="blocked_cross_customer_access",
+                details={"target_conversation_id": str(conversation_id)},
+            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found.",
@@ -176,11 +276,24 @@ def get_conversation(
 @router.delete("/conversations/{conversation_id}", response_model=MessageResponse)
 def delete_conversation(
     conversation_id: UUID,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     conversation = db.get(Conversation, conversation_id)
     if not conversation or conversation.user_id != current_user.id:
+        if conversation and conversation.user_id != current_user.id and current_user.role != "admin":
+            security_service.record_event(
+                db,
+                user_id=current_user.id,
+                session_id=str(current_user.id),
+                ip_address=get_client_ip(request),
+                event_type="unauthorized_information_access",
+                activity_classification="malicious",
+                detection_reason="Customer attempted to delete another customer's conversation.",
+                action_taken="blocked_cross_customer_access",
+                details={"target_conversation_id": str(conversation_id)},
+            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Conversation not found.",

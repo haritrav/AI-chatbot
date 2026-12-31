@@ -14,6 +14,7 @@ from app.models.entities import (
     Conversation,
     Document,
     Message,
+    SecurityEvent,
     SupportTicket,
     User,
 )
@@ -29,10 +30,16 @@ from app.schemas.support import (
     FrequentlyAskedOut,
     GuardrailBreakdownOut,
     MessageOut,
+    SecurityDashboardSummaryOut,
+    SecurityEventOut,
+    SecurityEventReviewRequest,
+    SecurityUserRestrictRequest,
+    SecurityUserRestoreRequest,
 )
 from app.security.dependencies import require_admin
 from app.security.rate_limit import get_client_ip
 from app.services.audit_service import record_audit_log
+from app.services.security_service import sanitize_security_text, security_service
 
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
@@ -84,6 +91,8 @@ def get_admin_dashboard(
         db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(10))
     )
 
+    security_summary = _build_security_summary(db)
+
     return AdminDashboardOut(
         total_users=int(total_users),
         total_customers=int(total_customers),
@@ -110,6 +119,7 @@ def get_admin_dashboard(
             )
             for log in recent_audit
         ],
+        security_summary=security_summary,
     )
 
 
@@ -318,3 +328,195 @@ def get_ai_analytics(
             blocked_or_off_topic=refusal_count,
         ),
     )
+
+
+def _build_security_summary(db: Session) -> SecurityDashboardSummaryOut:
+    now = datetime.now(timezone.utc)
+    security_service.purge_expired_events(db, commit=True, now=now)
+    events = list(db.scalars(select(SecurityEvent)))
+    active_events = [e for e in events if e.review_status != "false_positive"]
+    restricted_count = (
+        db.scalar(
+            select(func.count(User.id)).where(
+                User.restricted_until.is_not(None),
+                User.restricted_until > now,
+            )
+        )
+        or 0
+    )
+    return SecurityDashboardSummaryOut(
+        total_suspicious_events=len(active_events),
+        low_risk_events=sum(1 for e in active_events if e.risk_classification == "low"),
+        medium_risk_events=sum(1 for e in active_events if e.risk_classification == "medium"),
+        high_risk_events=sum(1 for e in active_events if e.risk_classification == "high"),
+        critical_incidents=sum(1 for e in active_events if e.risk_classification == "critical"),
+        blocked_requests=sum(1 for e in active_events if "blocked" in (e.action_taken or "")),
+        rate_limited_requests=sum(1 for e in active_events if e.action_taken == "rate_limited"),
+        events_awaiting_review=sum(1 for e in active_events if e.review_status == "pending"),
+        restricted_users_count=int(restricted_count),
+    )
+
+
+def _serialize_security_event(db: Session, ev: SecurityEvent) -> SecurityEventOut:
+    target_user = db.get(User, ev.user_id) if ev.user_id else None
+    return SecurityEventOut(
+        id=ev.id,
+        user_id=ev.user_id,
+        user_email=target_user.email if target_user else None,
+        user_name=target_user.full_name if target_user else None,
+        session_id=ev.session_id,
+        ip_address=ev.ip_address,
+        event_type=ev.event_type,
+        activity_classification=ev.activity_classification,
+        risk_points=ev.risk_points,
+        risk_score=ev.risk_score,
+        risk_classification=ev.risk_classification,
+        detection_reason=ev.detection_reason,
+        action_taken=ev.action_taken,
+        review_status=ev.review_status,
+        investigation_notes=ev.investigation_notes,
+        reviewed_by=ev.reviewed_by,
+        reviewed_at=ev.reviewed_at,
+        details=ev.details or {},
+        created_at=ev.created_at,
+    )
+
+
+@router.get("/security/summary", response_model=SecurityDashboardSummaryOut)
+def get_security_summary(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return _build_security_summary(db)
+
+
+@router.get("/security/events", response_model=list[SecurityEventOut])
+def list_security_events(
+    risk_classification: str | None = None,
+    review_status: str | None = None,
+    event_type: str | None = None,
+    q: str | None = None,
+    limit: int = 100,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    stmt = select(SecurityEvent).order_by(SecurityEvent.created_at.desc()).limit(min(max(limit, 1), 250))
+    if risk_classification:
+        stmt = stmt.where(SecurityEvent.risk_classification == risk_classification)
+    if review_status:
+        stmt = stmt.where(SecurityEvent.review_status == review_status)
+    if event_type:
+        stmt = stmt.where(SecurityEvent.event_type == event_type)
+    rows = list(db.scalars(stmt))
+    serialized = [_serialize_security_event(db, r) for r in rows]
+    if q and q.strip():
+        needle = q.strip().lower()
+        serialized = [
+            item
+            for item in serialized
+            if needle in item.event_type.lower()
+            or needle in item.detection_reason.lower()
+            or (item.user_email and needle in item.user_email.lower())
+            or (item.user_name and needle in item.user_name.lower())
+        ]
+    return serialized
+
+
+@router.patch("/security/events/{event_id}", response_model=SecurityEventOut)
+def review_security_event(
+    event_id: UUID,
+    payload: SecurityEventReviewRequest,
+    request: Request,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    ev = db.get(SecurityEvent, event_id)
+    if not ev:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Security event not found.")
+    ev.review_status = payload.review_status
+    if payload.investigation_notes is not None:
+        ev.investigation_notes = sanitize_security_text(payload.investigation_notes, max_len=1000)
+    ev.reviewed_by = admin_user.id
+    ev.reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(ev)
+
+    record_audit_log(
+        db,
+        actor_id=admin_user.id,
+        action=f"security_event_{payload.review_status}",
+        target_type="security_event",
+        target_id=str(ev.id),
+        details={
+            "event_type": ev.event_type,
+            "review_status": ev.review_status,
+            "has_notes": bool(ev.investigation_notes),
+        },
+        ip_address=get_client_ip(request),
+    )
+    return _serialize_security_event(db, ev)
+
+
+@router.post("/security/users/{user_id}/restrict", response_model=UserOut)
+def restrict_user_temporarily(
+    user_id: UUID,
+    payload: SecurityUserRestrictRequest,
+    request: Request,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if target.id == admin_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot restrict your own administrator account.",
+        )
+    updated = security_service.apply_temporary_restriction(
+        db,
+        user=target,
+        minutes=payload.minutes,
+        reason=payload.reason,
+        actor_id=admin_user.id,
+        ip_address=get_client_ip(request),
+    )
+    return UserOut.model_validate(updated)
+
+
+@router.post("/security/users/{user_id}/restore", response_model=UserOut)
+def restore_restricted_user(
+    user_id: UUID,
+    payload: SecurityUserRestoreRequest,
+    request: Request,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    updated = security_service.restore_user_access(
+        db,
+        user=target,
+        actor_id=admin_user.id,
+        ip_address=get_client_ip(request),
+        reason=payload.reason,
+    )
+    if payload.resolve_events:
+        from sqlalchemy import update
+
+        db.execute(
+            update(SecurityEvent)
+            .where(
+                SecurityEvent.user_id == target.id,
+                SecurityEvent.review_status.in_(["pending", "confirmed"]),
+            )
+            .values(
+                review_status="resolved",
+                reviewed_by=admin_user.id,
+                reviewed_at=datetime.now(timezone.utc),
+                investigation_notes=sanitize_security_text(payload.reason, max_len=1000),
+            )
+        )
+        db.commit()
+    return UserOut.model_validate(updated)
